@@ -922,10 +922,13 @@ html, body {
             <select id="filter-mes-venta" onchange="renderVentas()"><option value="">Todos los meses</option></select>
           </div>
         </div>
-        <button class="btn btn-primary hide-mobile" onclick="openModalVenta()">+ Nueva Venta</button>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button class="btn btn-secondary btn-sm" onclick="exportarVentasCSV()" title="Exportar ventas filtradas a Excel/CSV">⬇️ CSV</button>
+          <button class="btn btn-primary hide-mobile" onclick="openModalVenta()">+ Nueva Venta</button>
+        </div>
       </div>
       <div class="kpi-row" id="venta-kpis"></div>
-      <div class="card"><div class="card-header"><span class="card-title">Registro de Ventas</span></div><div class="table-wrap" id="ventas-table"></div></div>
+      <div class="card"><div class="card-header"><span class="card-title">Registro de Ventas</span><span id="ventas-count-label" class="text-sm text-muted"></span></div><div class="table-wrap" id="ventas-table"></div></div>
     </div>
 
     <!-- INVENTARIO -->
@@ -941,7 +944,16 @@ html, body {
       </div>
       <div id="inv-cali-summary" class="mb-16"></div>
       <div id="inv-alerts" class="mb-16"></div>
-      <div class="card"><div class="card-header"><span class="card-title">Inventario Actual</span><span id="inv-valor-total" class="text-sm text-muted"></span></div><div class="table-wrap" id="inventario-table"></div></div>
+      <div class="card">
+        <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <div>
+            <span class="card-title">Inventario Actual</span>
+            <span id="inv-valor-total" class="text-sm text-muted" style="margin-left:8px"></span>
+          </div>
+          <button class="btn btn-secondary btn-xs" onclick="exportarInventarioCSV()" title="Exportar inventario valorizado PEPS a CSV">⬇️ Exportar Inventario CSV</button>
+        </div>
+        <div class="table-wrap" id="inventario-table"></div>
+      </div>
       <div class="card" style="margin-top:20px" id="card-lotes-produccion">
         <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
           <div>
@@ -952,16 +964,53 @@ html, body {
         </div>
         <div class="table-wrap" id="lotes-produccion-table"></div>
       </div>
-      <div class="card" style="margin-top:20px"><div class="card-header"><span class="card-title">Historial de Movimientos</span></div><div class="table-wrap" id="movimientos-table"></div></div>
+      <div class="card" style="margin-top:20px">
+        <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <div>
+            <span class="card-title">Historial de Movimientos</span>
+            <span id="movs-count-label" class="text-sm text-muted" style="margin-left:8px"></span>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+            <input type="text" id="search-movs" placeholder="Buscar producto o nota..." oninput="_movsPage=1;renderMovimientosTabla()" style="max-width:190px;padding:5px 9px;font-size:12px">
+            <select id="filter-mov-tipo" onchange="_movsPage=1;renderMovimientosTabla()" style="max-width:145px;padding:5px 8px;font-size:12px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface);color:var(--ink)">
+              <option value="">Todos los tipos</option>
+              <option value="entrada">Entrada</option>
+              <option value="venta">Venta</option>
+              <option value="venta_cali">Venta Cali</option>
+              <option value="traslado_cali">Envío a Cali</option>
+              <option value="retorno_cali">Retorno Cali</option>
+              <option value="ajuste">Ajuste</option>
+              <option value="merma">Merma</option>
+              <option value="muestra">Muestra</option>
+              <option value="obsequio">Obsequio</option>
+              <option value="influencer">Influencer</option>
+            </select>
+            <select id="filter-mov-mes" onchange="_movsPage=1;renderMovimientosTabla()" style="max-width:125px;padding:5px 8px;font-size:12px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface);color:var(--ink)">
+              <option value="">Todos los meses</option>
+            </select>
+            <button class="btn btn-secondary btn-xs" onclick="exportarMovimientosCSV()" title="Exportar movimientos filtrados a CSV">⬇️ CSV</button>
+          </div>
+        </div>
+        <div class="table-wrap" id="movimientos-table"></div>
+      </div>
     </div>
 
     <!-- GASTOS -->
     <div class="page" id="page-gastos">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;gap:10px">
-        <select id="filter-gasto-cat" onchange="renderGastos()" style="max-width:220px;padding:8px 10px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface);color:var(--ink);font-size:13px">
-          <option value="">Todas las categorías</option>
-        </select>
-        <button class="btn btn-primary" onclick="openModalGasto()">+ Registrar Gasto</button>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;gap:10px;flex-wrap:wrap">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;flex:1;align-items:center">
+          <input type="text" id="search-gastos" placeholder="Buscar descripción o proveedor..." oninput="_gastosPage=1;renderGastos()" style="max-width:220px">
+          <select id="filter-gasto-cat" onchange="_gastosPage=1;renderGastos()" style="max-width:200px;padding:8px 10px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface);color:var(--ink);font-size:13px">
+            <option value="">Todas las categorías</option>
+          </select>
+          <select id="filter-gasto-mes" onchange="_gastosPage=1;renderGastos()" style="max-width:150px;padding:8px 10px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface);color:var(--ink);font-size:13px">
+            <option value="">Todos los meses</option>
+          </select>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button class="btn btn-secondary btn-sm" onclick="exportarGastosCSV()" title="Exportar gastos filtrados a Excel/CSV">⬇️ CSV</button>
+          <button class="btn btn-primary" onclick="openModalGasto()">+ Registrar Gasto</button>
+        </div>
       </div>
       <div class="kpi-row" id="gasto-kpis"></div>
       <div class="grid-2">
@@ -1155,13 +1204,15 @@ html, body {
       </div>
 
       <div class="card" style="margin-top:20px">
-        <div class="card-header"><span class="card-title">🗄️ Gestión de Datos</span></div>
+        <div class="card-header"><span class="card-title">🗄️ Gestión de Datos y Salud de Almacenamiento</span></div>
         <div class="card-body">
+          <div id="db-health-widget" style="margin-bottom:16px;padding:12px 14px;border-radius:var(--r);background:var(--bg2);border:1px solid var(--border);font-size:12.5px"></div>
           <p style="font-size:13px;color:var(--ink3);margin-bottom:16px">Exporta una copia de seguridad de todos tus datos o importa un backup anterior.</p>
           <div style="display:flex;gap:10px;flex-wrap:wrap">
             <button class="btn btn-secondary" onclick="exportData()">⬇️ Exportar datos (backup JSON)</button>
             <button class="btn btn-secondary" onclick="importData()">⬆️ Importar datos</button>
             <button class="btn btn-secondary" onclick="verBackupsDisponibles()">🗓️ Ver backups automáticos</button>
+            <button class="btn btn-secondary" onclick="compactarBaseDatos()" title="Limpia lotes agotados antiguos y optimiza el tamaño en Firestore">🧹 Optimizar / Compactar DB</button>
           </div>
           <p style="font-size:11px;color:var(--ink3);margin-top:12px">⚠️ Importar reemplaza todos los datos actuales. Exporta primero como respaldo.</p>
         </div>
@@ -3057,16 +3108,123 @@ async function syncDevolucionToFirestore(d) {
 }
 
 // Sincronización general (guarda offline en localStorage y en la nube en Firestore)
+let _dbSizeWarned = false;
+function calcDbStorageStats() {
+  try {
+    const serialized = JSON.stringify(DB || {});
+    const bytes = new Blob([serialized]).size;
+    const maxBytes = 1048576; // 1 MB límite por documento en Firestore
+    const kb = Math.round(bytes / 1024);
+    const pct = Math.min(100, (bytes / maxBytes) * 100);
+    return {
+      bytes, kb, maxKb: 1024, pct,
+      counts: {
+        productos: (DB?.productos || []).length,
+        ventas: (DB?.ventas || []).length,
+        detalles: (DB?.detalle_ventas || []).length,
+        movimientos: (DB?.movimientos || []).length,
+        clientes: (DB?.clientes || []).length,
+        gastos: (DB?.gastos || []).length,
+        insumos: (DB?.insumos || []).length
+      }
+    };
+  } catch(e) {
+    return { bytes: 0, kb: 0, maxKb: 1024, pct: 0, counts: {} };
+  }
+}
+
+function renderDbHealthWidget() {
+  const el = document.getElementById('db-health-widget');
+  if (!el) return;
+  const st = calcDbStorageStats();
+  const barColor = st.pct >= 80 ? 'var(--red)' : st.pct >= 60 ? 'var(--gold)' : 'var(--sage)';
+  const statusBadge = st.pct >= 80
+    ? '<span class="badge badge-red">⚠️ Cerca del límite</span>'
+    : st.pct >= 60
+      ? '<span class="badge badge-gold">🟡 Revisar pronto</span>'
+      : '<span class="badge badge-green">✓ Saludable</span>';
+  el.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px">
+      <strong>Uso de almacenamiento en Firestore (admin/db): <span class="text-mono">${st.kb} KB</span> / 1.024 KB (${st.pct.toFixed(1)}%)</strong>
+      ${statusBadge}
+    </div>
+    <div class="progress-bar" style="margin-bottom:8px"><div class="progress-fill" style="width:${Math.max(2, st.pct)}%;background:${barColor}"></div></div>
+    <div style="font-size:11.5px;color:var(--ink3);display:flex;gap:12px;flex-wrap:wrap">
+      <span>🧴 ${st.counts.productos || 0} productos</span>
+      <span>🛒 ${st.counts.ventas || 0} ventas</span>
+      <span>📋 ${st.counts.movimientos || 0} movimientos</span>
+      <span>👥 ${st.counts.clientes || 0} clientes</span>
+      <span>💸 ${st.counts.gastos || 0} gastos</span>
+      <span>🌿 ${st.counts.insumos || 0} insumos</span>
+    </div>`;
+}
+
+async function compactarBaseDatos() {
+  const before = calcDbStorageStats();
+  if (!confirm(`Uso actual: ${before.kb} KB / 1.024 KB (${before.pct.toFixed(1)}%).
+
+Esto descargará primero un respaldo JSON automático y luego compactará lotes agotados antiguos (>3 por producto) y campos temporales.
+
+¿Deseas continuar?`)) return;
+  exportData();
+  let removedLots = 0;
+  (DB.productos || []).forEach(p => {
+    if (Array.isArray(p.lotes_costo)) {
+      const act = p.lotes_costo.filter(l => (parseInt(l.restante, 10) || 0) > 0);
+      const ago = p.lotes_costo.filter(l => (parseInt(l.restante, 10) || 0) <= 0);
+      if (ago.length > 3) {
+        removedLots += (ago.length - 3);
+        p.lotes_costo = [...ago.slice(-3), ...act];
+      }
+    }
+    if (Array.isArray(p.lotes_costo_cali)) {
+      const actC = p.lotes_costo_cali.filter(l => (parseInt(l.restante, 10) || 0) > 0);
+      const agoC = p.lotes_costo_cali.filter(l => (parseInt(l.restante, 10) || 0) <= 0);
+      if (agoC.length > 2) {
+        removedLots += (agoC.length - 2);
+        p.lotes_costo_cali = [...agoC.slice(-2), ...actC];
+      }
+    }
+  });
+  await saveDB();
+  const after = calcDbStorageStats();
+  renderDbHealthWidget();
+  showAdminToast(`✓ Base optimizada: ${before.kb} KB → ${after.kb} KB (${removedLots} lotes agotados compactados)`);
+}
+
+function downloadCSV(filename, headers, rows) {
+  const escCsv = val => {
+    const s = val == null ? '' : String(val);
+    return (s.includes(',') || s.includes('"') || s.includes('\n') || s.includes(';'))
+      ? '"' + s.replace(/"/g, '""') + '"'
+      : s;
+  };
+  const csvContent = '\uFEFF' + [headers.map(escCsv).join(','), ...rows.map(r => r.map(escCsv).join(','))].join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 1000);
+}
+
 async function saveDB() {
   _isSavingDB = true;
   DB._updated = Date.now();
   _lastCloudSync = DB._updated;
-  localStorage.setItem('frescura_db', JSON.stringify(DB));
+  const serialized = JSON.stringify(DB);
+  localStorage.setItem('frescura_db', serialized);
   localStorage.setItem('frescura_db_updated', String(DB._updated));
+  if (!_dbSizeWarned && serialized.length > 780000) {
+    _dbSizeWarned = true;
+    const kb = Math.round(serialized.length / 1024);
+    showAdminToast(`⚠️ Tu base de datos ocupa ${kb} KB (${Math.round(kb/10.24)}% del límite de 1 MB). Revisa Reportes → Gestión de Datos.`, 8000);
+  }
   scheduleStockSyncToWeb();
   try {
     await Promise.race([
-      _DOC_LEGACY.set({ data: JSON.stringify(DB), version: DB_VERSION, updated: DB._updated }),
+      _DOC_LEGACY.set({ data: serialized, version: DB_VERSION, updated: DB._updated }),
       new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore saveDB timeout')), 3500))
     ]);
     _COL_CONFIG.doc('general').set({ meta_mensual: DB.meta_mensual || 3000000 }).catch(() => {});
@@ -3490,6 +3648,40 @@ let _ventasPage = 1;
 const VENTAS_PAGE_SIZE = 20;
 function goToVentasPage(p) { _ventasPage = p; renderVentas(); }
 
+function getVentasFiltradas() {
+  const q = document.getElementById('search-ventas')?.value.toLowerCase()||'';
+  const fc = document.getElementById('filter-canal')?.value||'';
+  const fm = document.getElementById('filter-mes-venta')?.value||'';
+  const ventasArr = (DB && Array.isArray(DB.ventas)) ? DB.ventas : [];
+  let ventas = [...ventasArr].sort((a,b)=>String(b.fecha||'').localeCompare(String(a.fecha||'')));
+  if(fc) ventas = ventas.filter(v=>v.canal_venta===fc);
+  if(fm) ventas = ventas.filter(v=>v.fecha?.startsWith(fm));
+  if(q) ventas = ventas.filter(v=>{const c=getCliente(v.id_cliente);return (v.id||'').toLowerCase().includes(q)||(c?.nombre||'').toLowerCase().includes(q);});
+  return ventas;
+}
+
+function exportarVentasCSV() {
+  const ventas = getVentasFiltradas();
+  if (!ventas.length) { showAdminToast('ℹ️ No hay ventas para exportar con los filtros actuales'); return; }
+  const headers = ['ID','Fecha','Cliente','Canal','Origen Stock','Subtotal Productos','Descuento','Envío Cobrado','Total Pagado','Costo PEPS','Utilidad Bruta','Margen %','Comisión Pasarela','Cashback Generado','Cashback Usado','Nota Crédito Usada','Método Pago','Estado Pago','Estado Envío'];
+  const rows = ventas.map(v => {
+    const c = getCliente(v.id_cliente);
+    const sub = ventaNeta(v);
+    const costo = Number(v.costo_productos) || 0;
+    const util = sub - costo;
+    const margen = sub > 0 ? ((util / sub) * 100).toFixed(1) : '0.0';
+    return [
+      v.id, v.fecha, c?.nombre || 'Sin cliente', v.canal_venta || '', v.origen_stock === 'cali' ? 'Cali' : 'Bodega Principal',
+      sub, v.descuento || 0, v.costo_envio || 0, v.total_pagado || 0, costo, util, margen,
+      v.comision_pasarela || 0, v.cashback_generado || 0, v.cashback_usado || 0, v.nota_credito_usada || 0,
+      v.metodo_pago || '', v.estado_pago || '', v.estado_envio || 'preparando'
+    ];
+  });
+  const fm = document.getElementById('filter-mes-venta')?.value || today();
+  downloadCSV(`frescura-ventas-${fm}.csv`, headers, rows);
+  showAdminToast(`✓ Exportadas ${ventas.length} ventas a CSV`);
+}
+
 function renderVentas() {
   const q = document.getElementById('search-ventas')?.value.toLowerCase()||'';
   const fc = document.getElementById('filter-canal')?.value||'';
@@ -3509,6 +3701,8 @@ function renderVentas() {
     <div class="kpi-card"><div class="kpi-label">Total Ingresos</div><div class="kpi-value">${fmt(ing)}</div><div class="kpi-sub">${conf.length} confirmadas</div></div>
     <div class="kpi-card"><div class="kpi-label">Utilidad Bruta</div><div class="kpi-value kpi-up">${fmt(ing-costoV)}</div><div class="kpi-sub">Margen: ${margen.toFixed(1)}%</div></div>
     <div class="kpi-card"><div class="kpi-label">Cashback Generado</div><div class="kpi-value color-purple">${fmt(conf.reduce((a,v)=>a+(v.cashback_generado||0),0))}</div><div class="kpi-sub">5% en productos sin descuento</div></div>`;
+  const vCountEl = document.getElementById('ventas-count-label');
+  if (vCountEl) vCountEl.textContent = `${ventas.length} registro${ventas.length === 1 ? '' : 's'}`;
   const tEl=document.getElementById('ventas-table');
   const totalPagesV = Math.max(1, Math.ceil(ventas.length / VENTAS_PAGE_SIZE));
   if (_ventasPage > totalPagesV) _ventasPage = totalPagesV;
@@ -6420,20 +6614,90 @@ function renderInventario() {
       return`<tr><td class="text-mono text-sm">${p.id}</td><td class="fw-600">${p.nombre}${p.tiene_descuento?'<span class="badge badge-purple" style="margin-left:6px;font-size:9px">DESC</span>':''}</td><td><span class="badge badge-gray">${p.categoria}</span></td><td class="fw-600 ${p.stock<=p.stock_min?'color-red':''}">${p.stock}</td><td>${sc>0?`<span class="badge badge-blue" title="Unidades en Cali">📍 ${sc}</span>`:'<span class="text-muted">—</span>'}</td><td class="text-muted">${p.stock_min}</td><td><span class="badge ${e[0]}">${e[1]}</span></td><td>${costoCell}</td><td class="fw-600">${fmt(valStock)}</td></tr>`;
     }).join('')}
   </tbody></table>`;
-  const movs=[...DB.movimientos].sort((a,b)=>b.fecha.localeCompare(a.fecha)).slice(0,40);
+  renderMovimientosTabla();
+  renderLotesProduccion();
+}
+
+let _movsPage = 1;
+const MOVS_PAGE_SIZE = 25;
+function goToMovsPage(p) { _movsPage = p; renderMovimientosTabla(); }
+
+function getMovimientosFiltrados() {
+  const q = (document.getElementById('search-movs')?.value || '').toLowerCase().trim();
+  const fTipo = document.getElementById('filter-mov-tipo')?.value || '';
+  const fMes = document.getElementById('filter-mov-mes')?.value || '';
+  let movs = [...(DB.movimientos || [])].sort((a,b)=>String(b.fecha||'').localeCompare(String(a.fecha||'')));
+  if (fTipo) movs = movs.filter(m => m.tipo === fTipo);
+  if (fMes) movs = movs.filter(m => (m.fecha || '').startsWith(fMes));
+  if (q) {
+    movs = movs.filter(m => {
+      const p = getProducto(m.id_producto);
+      return (p?.nombre || m.id_producto || '').toLowerCase().includes(q)
+        || (m.nota || '').toLowerCase().includes(q)
+        || (m.referencia || '').toLowerCase().includes(q);
+    });
+  }
+  return movs;
+}
+
+function renderMovimientosTabla() {
+  const mesSel = document.getElementById('filter-mov-mes');
+  if (mesSel) {
+    const curM = mesSel.value;
+    const meses = [...new Set((DB.movimientos || []).map(m => m.fecha?.slice(0,7)).filter(Boolean))].sort().reverse();
+    mesSel.innerHTML = '<option value="">Todos los meses</option>' + meses.map(m => `<option value="${m}" ${m===curM?'selected':''}>${m}</option>`).join('');
+  }
+  const movs = getMovimientosFiltrados();
+  const countEl = document.getElementById('movs-count-label');
+  if (countEl) countEl.textContent = `${movs.length} registro${movs.length === 1 ? '' : 's'}`;
+  const totalPagesM = Math.max(1, Math.ceil(movs.length / MOVS_PAGE_SIZE));
+  if (_movsPage > totalPagesM) _movsPage = totalPagesM;
+  if (_movsPage < 1) _movsPage = 1;
+  const pageMovs = movs.slice((_movsPage - 1) * MOVS_PAGE_SIZE, _movsPage * MOVS_PAGE_SIZE);
   const tipoColor={entrada:'badge-green',venta:'badge-blue',venta_cali:'badge-blue',traslado_cali:'badge-purple',retorno_cali:'badge-green',merma:'badge-red',muestra:'badge-terra',obsequio:'badge-terra',influencer:'badge-purple',ajuste:'badge-gold'};
   const tipoLabel={traslado_cali:'📍 envío a Cali',retorno_cali:'↩️ retorno Cali',venta_cali:'📍 venta Cali'};
-  document.getElementById('movimientos-table').innerHTML=movs.length===0?'<div class="empty"><p>Sin movimientos</p></div>':`<table><thead><tr><th>Fecha</th><th>Producto</th><th>Tipo</th><th>Cantidad</th><th>Costo Unit.</th><th>Nota</th></tr></thead><tbody>
-    ${movs.map(m=>{
+  const tbl = document.getElementById('movimientos-table');
+  if (!tbl) return;
+  tbl.innerHTML = movs.length===0 ? '<div class="empty"><p>Sin movimientos con los filtros actuales</p></div>' : `<table><thead><tr><th>Fecha</th><th>Producto</th><th>Tipo</th><th>Cantidad</th><th>Costo Unit.</th><th>Nota</th></tr></thead><tbody>
+    ${pageMovs.map(m=>{
       const p=getProducto(m.id_producto);
       const desg = Array.isArray(m.lotes_consumidos) && m.lotes_consumidos.length > 1
         ? `<div style="font-size:10px;color:var(--ink3)">${m.lotes_consumidos.map(l=>`${l.cantidad}×${fmt(l.costo)}`).join(' + ')}</div>`
         : '';
       const costoCell = m.costo_unitario > 0 ? `${fmt(m.costo_unitario)}${desg}` : '—';
-      return`<tr><td>${m.fecha}</td><td>${p?.nombre||m.id_producto}</td><td><span class="badge ${tipoColor[m.tipo]||'badge-gray'}">${tipoLabel[m.tipo]||m.tipo}</span></td><td class="${m.cantidad>0?'color-sage':'color-red'}">${m.cantidad>0?'+':''}${m.cantidad}</td><td style="white-space:nowrap">${costoCell}</td><td class="text-muted">${m.nota||'—'}</td></tr>`;
+      return`<tr><td>${m.fecha}</td><td>${escapeHtml(p?.nombre||m.id_producto)}</td><td><span class="badge ${tipoColor[m.tipo]||'badge-gray'}">${tipoLabel[m.tipo]||m.tipo}</span></td><td class="${m.cantidad>0?'color-sage':'color-red'}">${m.cantidad>0?'+':''}${m.cantidad}</td><td style="white-space:nowrap">${costoCell}</td><td class="text-muted">${escapeHtml(m.nota||'—')}</td></tr>`;
     }).join('')}
-  </tbody></table>`;
-  renderLotesProduccion();
+  </tbody></table>
+  ${paginationControlsHTML(_movsPage, totalPagesM, 'goToMovsPage')}`;
+}
+
+function exportarInventarioCSV() {
+  const prods = (DB.productos || []).filter(p => p.activo);
+  if (!prods.length) { showAdminToast('ℹ️ No hay productos activos para exportar'); return; }
+  const headers = ['ID','Producto','Categoría','Stock Principal','Stock Cali','Stock Mínimo','Costo Próx. Salida PEPS','Valor PEPS Principal','Valor PEPS Cali','Valor Total PEPS','PVP','Desglose Lotes PEPS'];
+  const rows = prods.map(p => {
+    const activos = getFifoActiveLotes(p, 'principal');
+    const nextC = getFifoNextCost(p, 'principal');
+    const valP = getFifoTotalValue(p, 'principal');
+    const valC = getFifoTotalValue(p, 'cali');
+    const desg = activos.map(l => `${l.restante}u x ${l.costo} (${l.fecha})`).join(' | ');
+    return [p.id, p.nombre, p.categoria || '', p.stock || 0, p.stock_cali || 0, p.stock_min || 0, nextC, valP, valC, valP + valC, p.precio || 0, desg || 'Sin stock'];
+  });
+  downloadCSV(`frescura-inventario-peps-${today()}.csv`, headers, rows);
+  showAdminToast(`✓ Exportado inventario PEPS (${prods.length} productos)`);
+}
+
+function exportarMovimientosCSV() {
+  const movs = getMovimientosFiltrados();
+  if (!movs.length) { showAdminToast('ℹ️ No hay movimientos para exportar'); return; }
+  const headers = ['Fecha','ID','Producto','Tipo','Cantidad','Costo Unitario','Referencia','Desglose PEPS','Nota'];
+  const rows = movs.map(m => {
+    const p = getProducto(m.id_producto);
+    const desg = Array.isArray(m.lotes_consumidos) ? m.lotes_consumidos.map(l => `${l.cantidad}u x ${l.costo}`).join(' + ') : '';
+    return [m.fecha || '', m.id || '', p?.nombre || m.id_producto || '', m.tipo || '', m.cantidad || 0, m.costo_unitario || 0, m.referencia || '', desg, m.nota || ''];
+  });
+  downloadCSV(`frescura-movimientos-${today()}.csv`, headers, rows);
+  showAdminToast(`✓ Exportados ${movs.length} movimientos a CSV`);
 }
 
 // ══════════════════════════════════════════════════════════
@@ -6458,19 +6722,53 @@ function renderGastos() {
       <div><div style="font-size:13px;font-weight:500">${g.descripcion}</div><div style="font-size:11px;color:var(--ink3)">${g.categoria}</div></div>
       <span class="fw-600">${fmt(g.monto)}</span>
     </div>`).join('');
-  // Populate category filter dropdown
+  // Populate category and month filter dropdowns
   const catSel = document.getElementById('filter-gasto-cat');
   if (catSel) {
     const cats = [...new Set(DB.gastos.map(g=>g.categoria))].sort();
     const cv = catSel.value;
     catSel.innerHTML = '<option value="">Todas las categorías</option>' + cats.map(c=>`<option value="${c}" ${c===cv?'selected':''}>${c}</option>`).join('');
   }
-  const catFiltro = document.getElementById('filter-gasto-cat')?.value || '';
-  let allG=[...DB.gastos].sort((a,b)=>b.fecha.localeCompare(a.fecha));
-  if (catFiltro) allG = allG.filter(g => g.categoria === catFiltro);
+  const mesSel = document.getElementById('filter-gasto-mes');
+  if (mesSel) {
+    const cm = mesSel.value;
+    const mesesG = [...new Set(DB.gastos.map(g=>g.fecha?.slice(0,7)).filter(Boolean))].sort().reverse();
+    mesSel.innerHTML = '<option value="">Todos los meses</option>' + mesesG.map(m=>`<option value="${m}" ${m===cm?'selected':''}>${m}</option>`).join('');
+  }
+  const allG = getGastosFiltrados();
+  const totalPagesG = Math.max(1, Math.ceil(allG.length / GASTOS_PAGE_SIZE));
+  if (_gastosPage > totalPagesG) _gastosPage = totalPagesG;
+  if (_gastosPage < 1) _gastosPage = 1;
+  const pageG = allG.slice((_gastosPage - 1) * GASTOS_PAGE_SIZE, _gastosPage * GASTOS_PAGE_SIZE);
   document.getElementById('gastos-table').innerHTML=allG.length===0?'<div class="empty"><p>Sin gastos registrados</p></div>':`<table><thead><tr><th>Fecha</th><th>Categoría</th><th>Descripción</th><th>Monto</th><th>Tipo</th><th></th></tr></thead><tbody>
-    ${allG.map(g=>`<tr><td>${g.fecha}</td><td><span class="badge badge-gray" style="font-size:10px">${g.categoria.split('/')[0].trim()}</span>${g.id_venta?`<div style="font-size:9.5px;color:var(--ink3);margin-top:2px" class="text-mono">🔗 ${g.id_venta}</div>`:''}</td><td>${g.descripcion}</td><td class="fw-600 color-red">${fmt(g.monto)}</td><td><span class="badge ${g.tipo==='fijo'?'badge-gold':g.tipo==='variable'?'badge-blue':'badge-gray'}">${g.tipo}</span></td><td><button class="btn btn-xs btn-secondary" onclick="editGasto('${g.id}')" title="Editar" style="margin-right:4px">✏️</button><button class="btn btn-xs btn-danger" onclick="deleteGasto('${g.id}')">🗑</button></td></tr>`).join('')}
-  </tbody></table>`;
+    ${pageG.map(g=>`<tr><td>${g.fecha}</td><td><span class="badge badge-gray" style="font-size:10px">${escapeHtml((g.categoria||'').split('/')[0].trim())}</span>${g.id_venta?`<div style="font-size:9.5px;color:var(--ink3);margin-top:2px" class="text-mono">🔗 ${escapeHtml(g.id_venta)}</div>`:''}</td><td>${escapeHtml(g.descripcion)}${g.proveedor?`<div style="font-size:10.5px;color:var(--ink3)">${escapeHtml(g.proveedor)}</div>`:''}</td><td class="fw-600 color-red">${fmt(g.monto)}</td><td><span class="badge ${g.tipo==='fijo'?'badge-gold':g.tipo==='variable'?'badge-blue':'badge-gray'}">${g.tipo}</span></td><td><button class="btn btn-xs btn-secondary" onclick="editGasto('${g.id}')" title="Editar" style="margin-right:4px">✏️</button><button class="btn btn-xs btn-danger" onclick="deleteGasto('${g.id}')">🗑</button></td></tr>`).join('')}
+  </tbody></table>
+  ${paginationControlsHTML(_gastosPage, totalPagesG, 'goToGastosPage')}`;
+}
+
+let _gastosPage = 1;
+const GASTOS_PAGE_SIZE = 25;
+function goToGastosPage(p) { _gastosPage = p; renderGastos(); }
+
+function getGastosFiltrados() {
+  const q = (document.getElementById('search-gastos')?.value || '').toLowerCase().trim();
+  const catFiltro = document.getElementById('filter-gasto-cat')?.value || '';
+  const mesFiltro = document.getElementById('filter-gasto-mes')?.value || '';
+  let allG = [...(DB.gastos || [])].sort((a,b)=>String(b.fecha||'').localeCompare(String(a.fecha||'')));
+  if (catFiltro) allG = allG.filter(g => g.categoria === catFiltro);
+  if (mesFiltro) allG = allG.filter(g => (g.fecha || '').startsWith(mesFiltro));
+  if (q) allG = allG.filter(g => (g.descripcion || '').toLowerCase().includes(q) || (g.proveedor || '').toLowerCase().includes(q) || (g.categoria || '').toLowerCase().includes(q));
+  return allG;
+}
+
+function exportarGastosCSV() {
+  const gastos = getGastosFiltrados();
+  if (!gastos.length) { showAdminToast('ℹ️ No hay gastos para exportar con los filtros actuales'); return; }
+  const headers = ['Fecha','ID','Categoría','Descripción','Proveedor','Tipo','Monto','Venta Asociada'];
+  const rows = gastos.map(g => [g.fecha || '', g.id || '', g.categoria || '', g.descripcion || '', g.proveedor || '', g.tipo || '', g.monto || 0, g.id_venta || '']);
+  const mf = document.getElementById('filter-gasto-mes')?.value || today();
+  downloadCSV(`frescura-gastos-${mf}.csv`, headers, rows);
+  showAdminToast(`✓ Exportados ${gastos.length} gastos a CSV`);
 }
 function deleteGasto(id){if(!confirm('¿Eliminar?'))return;const g=DB.gastos.find(x=>x.id===id);DB.gastos=DB.gastos.filter(x=>x.id!==id);if(g)syncGastoToFirestore(g,true).catch(()=>{});saveDB();renderGastos();}
 
@@ -7354,6 +7652,7 @@ function renderReportes() {
     ${muestras.map(m=>{const p=getProducto(m.id_producto);const cRow=m.costo_total!=null?m.costo_total:(m.costo_unitario??p?.costo??0)*m.cantidad;return`<tr><td>${m.fecha}</td><td>${p?.nombre||m.id_producto}</td><td><span class="badge badge-terra">${m.tipo}</span></td><td>${m.cantidad}</td><td>${m.nota||'—'}</td><td class="color-gold">${fmt(cRow)}</td></tr>`;}).join('')}
     </tbody></table>`;
   document.getElementById('ai-report-output').innerHTML='';
+  renderDbHealthWidget();
   renderSettingsFaceId();
 }
 
