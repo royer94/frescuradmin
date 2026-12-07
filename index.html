@@ -4,6 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Frescura Natural · Admin v4</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#1e3a24">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Frescura ERP">
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#f5f2ed;--bg2:#ede9e2;--surface:#fff;--surface2:#faf8f5;--border:#ddd8cf;--border2:#c8c0b4;--ink:#1e1c18;--ink2:#4a4640;--ink3:#8a847a;--ink4:#b8b0a6;--sage:#5a7a5c;--sage-light:#e8f0e8;--terra:#9b5a3a;--terra-light:#f5ede8;--gold:#8a6c3a;--gold-light:#f5f0e4;--blue:#3a5a7a;--blue-light:#e8eff5;--red:#9b3a3a;--red-light:#f5e8e8;--purple:#6a3a7a;--purple-light:#f0e8f5;--r:4px}
@@ -1007,7 +1015,8 @@ html, body {
             <option value="">Todos los meses</option>
           </select>
         </div>
-        <div style="display:flex;gap:8px;align-items:center">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button class="btn btn-secondary btn-sm" onclick="clonarGastosFijosMesAnterior()" title="Copiar los gastos fijos del mes anterior al mes actual">📋 Clonar Fijos</button>
           <button class="btn btn-secondary btn-sm" onclick="exportarGastosCSV()" title="Exportar gastos filtrados a Excel/CSV">⬇️ CSV</button>
           <button class="btn btn-primary" onclick="openModalGasto()">+ Registrar Gasto</button>
         </div>
@@ -1161,6 +1170,16 @@ html, body {
       <div class="grid-2">
         <div class="card"><div class="card-header"><span class="card-title">📋 P&L Mensual</span></div><div class="card-body" id="pl-body"></div></div>
         <div class="card"><div class="card-header"><span class="card-title">📦 Inventario</span></div><div class="card-body" id="inv-report-body"></div></div>
+      </div>
+      <div class="card" style="margin-bottom:20px">
+        <div class="card-header">
+          <span class="card-title">🏆 Ranking de Rentabilidad por Producto (PEPS)</span>
+          <select id="ranking-periodo" onchange="renderRankingRentabilidad()" style="padding:5px 10px;border:1px solid var(--border);border-radius:var(--r);font-size:12px;background:var(--surface);color:var(--ink)">
+            <option value="mes">Mes seleccionado</option>
+            <option value="historico">Todo el histórico</option>
+          </select>
+        </div>
+        <div class="table-wrap" id="ranking-rentabilidad-body"></div>
       </div>
       <div class="card" style="margin-bottom:20px">
         <div class="card-header">
@@ -3871,6 +3890,102 @@ function renderPage(p) {
 // ══════════════════════════════════════════════════════════
 // DASHBOARD
 // ══════════════════════════════════════════════════════════
+function _getPrevYM(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(y, m - 2, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function _momBadgeHTML(cur, prev, opts = {}) {
+  const { isPts = false, prevHasData = true } = opts;
+  if (isPts) {
+    if (!prevHasData) return '';
+    const diff = cur - prev;
+    if (Math.abs(diff) < 0.05) return `<div style="margin-top:5px"><span class="badge badge-gray" style="font-size:10px">= 0.0 pp vs mes ant.</span></div>`;
+    const up = diff > 0;
+    return `<div style="margin-top:5px"><span class="badge ${up ? 'badge-green' : 'badge-red'}" style="font-size:10px">${up ? '▲ +' : '▼ '}${diff.toFixed(1)} pp vs mes ant.</span></div>`;
+  }
+  if (prev === 0 && cur === 0) return '';
+  if (prev === 0) {
+    return cur > 0 ? `<div style="margin-top:5px"><span class="badge badge-green" style="font-size:10px">★ Nuevo vs mes ant.</span></div>` : '';
+  }
+  const pct = ((cur - prev) / Math.abs(prev)) * 100;
+  if (Math.abs(pct) < 0.05) return `<div style="margin-top:5px"><span class="badge badge-gray" style="font-size:10px">= 0.0% vs mes ant.</span></div>`;
+  const up = pct > 0;
+  return `<div style="margin-top:5px"><span class="badge ${up ? 'badge-green' : 'badge-red'}" style="font-size:10px">${up ? '▲ +' : '▼ '}${pct.toFixed(1)}% vs mes ant.</span></div>`;
+}
+
+// ── Recordatorio de pago de comisiones (<= 3 días antes de fin de mes) ──
+window._alertaComisionesPendientes = null;
+async function verificarRecordatorioComisionesPendientes(showToast = false) {
+  try {
+    if (_currentRole === 'distribuidor') return null;
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = now.getMonth() + 1;
+    const day = now.getDate();
+    const lastDay = new Date(y, m, 0).getDate();
+    const daysLeft = lastDay - day;
+    if (daysLeft > 3) {
+      window._alertaComisionesPendientes = null;
+      return null;
+    }
+    const curYM = `${y}-${String(m).padStart(2, '0')}`;
+    let pedidos = [];
+    if (typeof _pedidosDistCache !== 'undefined' && Array.isArray(_pedidosDistCache) && _pedidosDistCache.length > 0) {
+      pedidos = _pedidosDistCache.filter(p => p.estado_pago === 'confirmado' && String(p.fecha || '').startsWith(curYM));
+    } else if (typeof _db !== 'undefined' && _db) {
+      const snap = await _db.collection('pedidos_dist').where('estado_pago', '==', 'confirmado').get();
+      pedidos = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(p => String(p.fecha || '').startsWith(curYM));
+    }
+    if (!pedidos.length) {
+      window._alertaComisionesPendientes = null;
+      quitarNavDot('distribuidores');
+      return null;
+    }
+    const porDist = {};
+    pedidos.forEach(p => {
+      const did = p.dist_id || 'sin_id';
+      if (!porDist[did]) porDist[did] = [];
+      porDist[did].push(p);
+    });
+    let totalPendiente = 0;
+    let numDistribuidores = 0;
+    let numPedidos = 0;
+    Object.values(porDist).forEach(arr => {
+      const totalMes = arr.reduce((a, p) => a + (Number(p.total) || 0), 0);
+      const com = typeof calcComision === 'function' ? calcComision(totalMes) : { pct: 0 };
+      const pend = arr.filter(p => p.comision_pagada !== true);
+      if (!pend.length || !com.pct) return;
+      const montoDist = Math.round(pend.reduce((a, p) => a + (Number(p.total) || 0) * com.pct / 100, 0));
+      if (montoDist > 0) {
+        totalPendiente += montoDist;
+        numDistribuidores++;
+        numPedidos += pend.length;
+      }
+    });
+    if (totalPendiente > 0) {
+      window._alertaComisionesPendientes = { ym: curYM, daysLeft, totalPendiente, numDistribuidores, numPedidos };
+      marcarNavDot('distribuidores');
+      if (showToast) {
+        const diasTxt = daysLeft === 0 ? '¡Hoy cierra el mes!' : `Faltan ${daysLeft} día${daysLeft === 1 ? '' : 's'} para cierre de mes`;
+        showAdminToast(`💸 ${diasTxt}: ${fmt(totalPendiente)} en comisiones pendientes (${numDistribuidores} dist.)`, 8000);
+      }
+      if (document.getElementById('page-dashboard')?.classList.contains('active')) {
+        renderDashboard();
+      }
+      return window._alertaComisionesPendientes;
+    } else {
+      window._alertaComisionesPendientes = null;
+      quitarNavDot('distribuidores');
+      return null;
+    }
+  } catch (e) {
+    console.warn('[recordatorio comisiones]', e.message);
+    return null;
+  }
+}
+
 function renderDashboard() {
   const mv = currentMonthVentas();
   const mg = currentMonthGastos();
@@ -3881,31 +3996,60 @@ function renderDashboard() {
   const utilidadNeta = ingresos-costoV-gastos;
   const ticketProm = mv.length>0?ingresos/mv.length:0;
 
+  // Comparativo MoM (mes anterior al mes seleccionado)
+  const prevYM = _getPrevYM(getDashYM());
+  const prevV = DB.ventas.filter(v => v.fecha?.startsWith(prevYM) && v.estado_pago === 'confirmado');
+  const prevG = DB.gastos.filter(g => g.fecha?.startsWith(prevYM));
+  const prevIngresos = totalVentas(prevV);
+  const prevCostoV = totalCosto(prevV);
+  const prevGastos = totalGastos(prevG);
+  const prevMargen = prevIngresos > 0 ? (prevIngresos - prevCostoV) / prevIngresos * 100 : 0;
+  const prevUtilidad = prevIngresos - prevCostoV - prevGastos;
+  const prevTicket = prevV.length > 0 ? prevIngresos / prevV.length : 0;
+
   document.getElementById('kpi-row').innerHTML = `
     <div class="kpi-card">
       <div class="kpi-label">Ventas del Mes</div>
       <div class="kpi-value">${fmt(ingresos)}</div>
       <div class="kpi-sub">${mv.length} pedidos · Meta: ${fmt(DB.meta_mensual)}</div>
+      ${_momBadgeHTML(ingresos, prevIngresos)}
       <div class="progress-bar"><div class="progress-fill" style="width:${Math.min(100,ingresos/(DB.meta_mensual||1)*100)}%;background:var(--sage)"></div></div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Margen Bruto</div>
       <div class="kpi-value ${margenBruto>=50?'kpi-up':'kpi-down'}">${margenBruto.toFixed(1)}%</div>
       <div class="kpi-sub">Costo ventas: ${fmt(costoV)}</div>
+      ${_momBadgeHTML(margenBruto, prevMargen, { isPts: true, prevHasData: prevIngresos > 0 })}
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Utilidad Neta</div>
       <div class="kpi-value ${utilidadNeta>=0?'kpi-up':'kpi-down'}">${fmt(utilidadNeta)}</div>
       <div class="kpi-sub">Gastos op.: ${fmt(gastos)}</div>
+      ${_momBadgeHTML(utilidadNeta, prevUtilidad)}
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Ticket Promedio</div>
       <div class="kpi-value">${fmt(ticketProm)}</div>
       <div class="kpi-sub">${mv.length} ventas este mes</div>
+      ${_momBadgeHTML(ticketProm, prevTicket)}
     </div>`;
 
+  const alertsHTML = [];
+  const alCom = window._alertaComisionesPendientes;
+  if (alCom && alCom.totalPendiente > 0) {
+    const diasTxt = alCom.daysLeft === 0
+      ? '¡Hoy es el último día del mes!'
+      : `Faltan <strong>${alCom.daysLeft} día${alCom.daysLeft === 1 ? '' : 's'}</strong> para terminar el mes`;
+    alertsHTML.push(`<div class="alert-strip alert-danger" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+      <span>💸 <strong>Recordatorio de pago de comisiones:</strong> ${diasTxt} y hay <strong>${fmt(alCom.totalPendiente)}</strong> pendientes por pagar a <strong>${alCom.numDistribuidores}</strong> distribuidor${alCom.numDistribuidores === 1 ? '' : 'es'} (${alCom.numPedidos} pedido${alCom.numPedidos === 1 ? '' : 's'} de ${alCom.ym}).</span>
+      <button class="btn btn-xs btn-primary" onclick="nav('distribuidores')">Revisar y pagar →</button>
+    </div>`);
+  }
   const stockBajo = DB.productos.filter(p=>p.stock<=p.stock_min&&p.activo);
-  document.getElementById('alerts-zone').innerHTML = stockBajo.map(p=>`<div class="alert-strip alert-${p.stock===0?'danger':'warning'}">⚠ Stock ${p.stock===0?'agotado':'bajo'}: <strong>${p.nombre}</strong> — ${p.stock} uds.</div>`).join('');
+  stockBajo.forEach(p => {
+    alertsHTML.push(`<div class="alert-strip alert-${p.stock===0?'danger':'warning'}">⚠ Stock ${p.stock===0?'agotado':'bajo'}: <strong>${p.nombre}</strong> — ${p.stock} uds.</div>`);
+  });
+  document.getElementById('alerts-zone').innerHTML = alertsHTML.join('');
 
   // Chart with week/month toggle
   const chartMode = window._dashChartMode || 'mes';
@@ -7145,6 +7289,62 @@ function exportarGastosCSV() {
   downloadCSV(`frescura-gastos-${mf}.csv`, headers, rows);
   showAdminToast(`✓ Exportados ${gastos.length} gastos a CSV`);
 }
+
+async function clonarGastosFijosMesAnterior() {
+  const targetYM = getDashYM();
+  const prevYM = _getPrevYM(targetYM);
+  const [ty, tm] = targetYM.split('-').map(Number);
+  const maxDayTarget = new Date(ty, tm, 0).getDate();
+
+  const fijosPrev = (DB.gastos || []).filter(g => g.tipo === 'fijo' && String(g.fecha || '').startsWith(prevYM));
+  if (!fijosPrev.length) {
+    showAdminToast(`ℹ️ No hay gastos fijos registrados en ${prevYM} para clonar.`);
+    return;
+  }
+
+  const existentesTarget = new Set(
+    (DB.gastos || [])
+      .filter(g => String(g.fecha || '').startsWith(targetYM))
+      .map(g => `${String(g.descripcion || '').trim().toLowerCase()}||${String(g.categoria || '').trim().toLowerCase()}`)
+  );
+
+  const aClonar = fijosPrev.filter(g => {
+    const k = `${String(g.descripcion || '').trim().toLowerCase()}||${String(g.categoria || '').trim().toLowerCase()}`;
+    return !existentesTarget.has(k);
+  });
+
+  if (!aClonar.length) {
+    showAdminToast(`✓ Todos los gastos fijos de ${prevYM} ya están registrados en ${targetYM}.`);
+    return;
+  }
+
+  const totalClonar = aClonar.reduce((a, g) => a + (Number(g.monto) || 0), 0);
+  const resumen = aClonar.map(g => `• ${g.descripcion} (${fmt(g.monto)})`).join('\n');
+  if (!confirm(`¿Clonar ${aClonar.length} gasto${aClonar.length === 1 ? '' : 's'} fijo${aClonar.length === 1 ? '' : 's'} de ${prevYM} hacia ${targetYM} por ${fmt(totalClonar)}?\n\n${resumen}`)) {
+    return;
+  }
+
+  for (const g of aClonar) {
+    const origDay = parseInt(String(g.fecha || '').slice(8, 10), 10) || 1;
+    const clampedDay = Math.min(origDay, maxDayTarget);
+    const nuevaFecha = `${targetYM}-${String(clampedDay).padStart(2, '0')}`;
+    const nuevo = {
+      id: uid('G'),
+      fecha: nuevaFecha,
+      categoria: g.categoria,
+      descripcion: g.descripcion,
+      monto: Number(g.monto) || 0,
+      tipo: 'fijo',
+      proveedor: g.proveedor || ''
+    };
+    DB.gastos.push(nuevo);
+    try { await syncGastoToFirestore(nuevo); } catch (e) { console.warn('[clonarGasto sync]', e.message); }
+  }
+
+  saveDB();
+  renderGastos();
+  showAdminToast(`✓ ${aClonar.length} gasto${aClonar.length === 1 ? '' : 's'} fijo${aClonar.length === 1 ? '' : 's'} clonado${aClonar.length === 1 ? '' : 's'} a ${targetYM} (${fmt(totalClonar)})`);
+}
 function deleteGasto(id){if(!confirm('¿Eliminar?'))return;const g=DB.gastos.find(x=>x.id===id);DB.gastos=DB.gastos.filter(x=>x.id!==id);if(g)syncGastoToFirestore(g,true).catch(()=>{});saveDB();renderGastos();}
 
 // ══════════════════════════════════════════════════════════
@@ -8018,6 +8218,7 @@ function renderReportes() {
     <div style="display:flex;justify-content:space-between;padding:8px 0"><span>Unidades totales</span><span class="fw-600">${DB.productos.reduce((a,p)=>a+p.stock,0)}</span></div>
   </div>`;
   const now=new Date(),ym=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
+  renderRankingRentabilidad();
   renderClientesInactivos();
   renderComisionesHistorico();
   const muestras=(DB.muestras||[]).filter(m=>m.fecha?.startsWith(ym));
@@ -8030,6 +8231,97 @@ function renderReportes() {
   document.getElementById('ai-report-output').innerHTML='';
   renderDbHealthWidget();
   renderSettingsFaceId();
+}
+
+function renderRankingRentabilidad() {
+  const el = document.getElementById('ranking-rentabilidad-body');
+  if (!el) return;
+  const periodo = document.getElementById('ranking-periodo')?.value || 'mes';
+  const ventas = periodo === 'mes'
+    ? currentMonthVentas()
+    : (DB.ventas || []).filter(v => v.estado_pago === 'confirmado');
+
+  const ventaIds = new Set(ventas.map(v => v.id));
+  const agg = {};
+  (DB.detalle_ventas || []).forEach(d => {
+    if (!ventaIds.has(d.id_venta)) return;
+    const pid = d.id_producto;
+    if (!agg[pid]) {
+      const p = getProducto(pid);
+      agg[pid] = {
+        id: pid,
+        nombre: p?.nombre || d.nombre_producto || pid,
+        categoria: p?.categoria || '',
+        unidades: 0,
+        ingresos: 0,
+        costo: 0
+      };
+    }
+    const p = getProducto(pid);
+    const cant = Number(d.cantidad) || 0;
+    const ing = Number(d.subtotal) || 0;
+    const cu = d.costo_unitario != null ? Number(d.costo_unitario) : (Number(p?.costo) || 0);
+    agg[pid].unidades += cant;
+    agg[pid].ingresos += ing;
+    agg[pid].costo += cu * cant;
+  });
+
+  const rows = Object.values(agg).map(r => {
+    const utilidad = r.ingresos - r.costo;
+    const margen = r.ingresos > 0 ? (utilidad / r.ingresos) * 100 : 0;
+    return { ...r, utilidad, margen };
+  }).sort((a, b) => b.utilidad - a.utilidad);
+
+  if (!rows.length) {
+    el.innerHTML = `<div class="empty"><div class="empty-icon">🏆</div><p>Sin ventas confirmadas en este período</p></div>`;
+    return;
+  }
+
+  const totUds = rows.reduce((a, r) => a + r.unidades, 0);
+  const totIng = rows.reduce((a, r) => a + r.ingresos, 0);
+  const totCos = rows.reduce((a, r) => a + r.costo, 0);
+  const totUtil = totIng - totCos;
+  const totMarg = totIng > 0 ? (totUtil / totIng) * 100 : 0;
+
+  el.innerHTML = `<table>
+    <thead>
+      <tr>
+        <th style="width:48px">#</th>
+        <th>Producto</th>
+        <th>Uds.</th>
+        <th>Ingresos</th>
+        <th>Costo PEPS</th>
+        <th>Utilidad Bruta</th>
+        <th>Margen</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rows.map((r, i) => {
+        const rank = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `<span class="text-mono text-muted">#${i + 1}</span>`;
+        const mBadge = r.margen >= 50 ? 'badge-green' : r.margen >= 35 ? 'badge-gold' : 'badge-red';
+        return `<tr>
+          <td style="text-align:center;font-weight:600">${rank}</td>
+          <td><div class="fw-600">${escapeHtml(r.nombre)}</div>${r.categoria ? `<div style="font-size:10.5px;color:var(--ink3)">${escapeHtml(r.categoria)}</div>` : ''}</td>
+          <td class="text-mono">${r.unidades}</td>
+          <td>${fmt(r.ingresos)}</td>
+          <td style="color:var(--ink3)">${fmt(r.costo)}</td>
+          <td class="fw-600 ${r.utilidad >= 0 ? 'color-sage' : 'color-red'}">${fmt(r.utilidad)}</td>
+          <td><span class="badge ${mBadge}">${r.margen.toFixed(1)}%</span></td>
+        </tr>`;
+      }).join('')}
+    </tbody>
+    <tfoot>
+      <tr style="background:var(--bg2);font-weight:600">
+        <td></td>
+        <td>Total (${rows.length} productos)</td>
+        <td class="text-mono">${totUds}</td>
+        <td>${fmt(totIng)}</td>
+        <td style="color:var(--ink3)">${fmt(totCos)}</td>
+        <td class="${totUtil >= 0 ? 'color-sage' : 'color-red'}">${fmt(totUtil)}</td>
+        <td><span class="badge ${totMarg >= 50 ? 'badge-green' : totMarg >= 35 ? 'badge-gold' : 'badge-red'}">${totMarg.toFixed(1)}%</span></td>
+      </tr>
+    </tfoot>
+  </table>`;
 }
 
 // ══════════════════════════════════════════════════════════
@@ -11818,6 +12110,7 @@ async function renderDistribuidores() {
     const distSnapFresco = await _DIST_COL.get();
     dists = distSnapFresco.docs.map(d => ({id: d.id, ...d.data()}));
     _distsCache = dists;
+    verificarRecordatorioComisionesPendientes(false).catch(() => {});
   } catch(e) {
     const u = firebase.auth().currentUser;
     const sesionCorrupta = !u || u.isAnonymous || !u.email;
@@ -13010,6 +13303,7 @@ async function initApp() {
   } else {
     document.getElementById('page-title').textContent = 'Dashboard';
     renderDashboard();
+    verificarRecordatorioComisionesPendientes(true).catch(() => {});
   }
   document.querySelectorAll('.modal-overlay').forEach(o=>{o.addEventListener('click',e=>{if(e.target===o)closeModal(o.id);});});
 
