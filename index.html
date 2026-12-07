@@ -752,7 +752,7 @@ html, body {
     <div id="login-admin-form">
       <div style="margin-bottom:14px;text-align:left">
         <label style="display:block;font-size:12px;font-weight:500;color:#4a4640;margin-bottom:5px">Email de administrador</label>
-        <input type="email" id="login-email" placeholder="tu@email.com (o en blanco si usas contraseña)" autocomplete="username"
+        <input type="email" id="login-email" placeholder="tu@email.com" autocomplete="username"
           style="width:100%;padding:10px 13px;border:1px solid #ddd8cf;border-radius:4px;font-family:'Outfit',sans-serif;font-size:14px;outline:none"
           onkeydown="if(event.key==='Enter')document.getElementById('login-pwd').focus()">
       </div>
@@ -1365,8 +1365,11 @@ html, body {
           📦 Notificar Entrega y Solicitar Confirmación
         </button>
       </div>
-      <div id="cashback-aplicar-zone" style="display:none;margin-bottom:12px">
-        <div class="alert-strip alert-info">💜 <span id="cashback-disponible-txt"></span> <button class="btn btn-xs btn-gold" onclick="aplicarCashback()" id="btn-aplicar-cashback">Aplicar</button></div>
+      <div id="cashback-aplicar-zone" style="display:none;margin-bottom:8px">
+        <div class="alert-strip alert-info">💜 <span id="cashback-disponible-txt"></span> <button type="button" class="btn btn-xs btn-gold" onclick="aplicarCashback()" id="btn-aplicar-cashback">Aplicar</button></div>
+      </div>
+      <div id="notacredito-aplicar-zone" style="display:none;margin-bottom:12px">
+        <div class="alert-strip alert-info" style="background:var(--sage-light);border-color:var(--sage);color:var(--ink)">📄 <span id="notacredito-disponible-txt"></span> <button type="button" class="btn btn-xs btn-primary" onclick="aplicarNotaCredito()" id="btn-aplicar-notacredito">Aplicar Nota de Crédito</button></div>
       </div>
       <div style="background:var(--bg2);border-radius:var(--r);padding:14px;margin-top:4px;font-size:13px">
         <div style="display:flex;justify-content:space-between;margin-bottom:4px"><span class="text-muted">Subtotal:</span><span class="text-mono" id="v-subtotal">$0</span></div>
@@ -3165,7 +3168,8 @@ function calcPvpSugerido(costo, margenDeseadoPct, incluirTarjeta = true) {
   return c / denom;
 }
 const today = () => { const d = new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
-const uid = p => `${p}-${Date.now().toString(36).toUpperCase()}`;
+let _uidSeq = 0;
+const uid = p => `${p}-${Date.now().toString(36).toUpperCase()}-${(++_uidSeq).toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 4).toUpperCase()}`;
 const getProducto = id => DB.productos.find(p=>p.id===id);
 const getCliente = id => DB.clientes.find(c=>c.id===id);
 const getVentaDetalle = vid => DB.detalle_ventas.filter(d=>d.id_venta===vid);
@@ -3225,16 +3229,29 @@ function calcCashback(clienteId, descuentoAplicado, itemsArray) {
   return Math.floor(base * 0.05);
 }
 
-// Recalcula cashback de todas las ventas existentes y saldos de clientes
+// Recalcula cashback de todas las ventas existentes y saldos de clientes (descontando cashback redimido)
 function recalcCashbackHistorico() {
   DB.clientes.forEach(c => { c.cashback = 0; });
-  DB.ventas.filter(v => v.estado_pago === 'confirmado').forEach(v => {
+  const ventasOrd = [...(DB.ventas || [])]
+    .filter(v => v.estado_pago === 'confirmado')
+    .sort((a, b) => String(a.fecha || '').localeCompare(String(b.fecha || '')));
+  ventasOrd.forEach(v => {
     const items = DB.detalle_ventas.filter(d => d.id_venta === v.id);
     const cb = calcCashback(v.id_cliente, v.descuento || 0, items);
     v.cashback_generado = cb;
-    if (cb > 0 && v.id_cliente) {
-      const c = getCliente(v.id_cliente);
-      if (c) c.cashback = (c.cashback || 0) + cb;
+    if (!v.id_cliente) return;
+    const c = getCliente(v.id_cliente);
+    if (!c) return;
+    // Restar cashback redimido en esta venta
+    let cbUsado = Number(v.cashback_usado) || 0;
+    if (cbUsado === 0 && v.cashback_usado === undefined && (v.descuento || 0) > 0 && String(v.metodo_pago || '').toLowerCase().includes('cashback')) {
+      cbUsado = Math.min(c.cashback || 0, Number(v.descuento) || 0);
+    }
+    if (cbUsado > 0) {
+      c.cashback = Math.max(0, (c.cashback || 0) - cbUsado);
+    }
+    if (cb > 0) {
+      c.cashback = (c.cashback || 0) + cb;
     }
   });
 }
@@ -3429,11 +3446,13 @@ function buildHistChart(mode) {
     }
   } else {
     // Last 4 weeks
+    const fmtYmd = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
     for(let i=3;i>=0;i--){
-      const start=new Date(now);start.setDate(now.getDate()-i*7-6);
-      const end=new Date(now);end.setDate(now.getDate()-i*7);
+      const start=new Date(now.getFullYear(), now.getMonth(), now.getDate()-i*7-6);
+      const end=new Date(now.getFullYear(), now.getMonth(), now.getDate()-i*7);
+      const sStr=fmtYmd(start), eStr=fmtYmd(end);
       const label=`S${4-i}`;
-      const total=DB.ventas.filter(v=>{if(v.estado_pago!=='confirmado')return false;const d=new Date(v.fecha);return d>=start&&d<=end;}).reduce((a,v)=>a+ventaNeta(v),0);
+      const total=DB.ventas.filter(v=>v.estado_pago==='confirmado'&&v.fecha>=sStr&&v.fecha<=eStr).reduce((a,v)=>a+ventaNeta(v),0);
       items.push({label,total,active:i===0});
     }
   }
@@ -3778,7 +3797,14 @@ function updateVenta(id){
   }
 
   DB.detalle_ventas=DB.detalle_ventas.filter(d=>d.id_venta!==id);
-  if(v.cashback_generado&&v.id_cliente){const c=getCliente(v.id_cliente);if(c)c.cashback=Math.max(0,(c.cashback||0)-v.cashback_generado);}
+  if(v.id_cliente){
+    const cPrev=getCliente(v.id_cliente);
+    if(cPrev){
+      if(v.cashback_generado) cPrev.cashback=Math.max(0,(cPrev.cashback||0)-v.cashback_generado);
+      if(v.cashback_usado) cPrev.cashback=(cPrev.cashback||0)+Number(v.cashback_usado);
+      if(v.nota_credito_usada) cPrev.nota_credito=(cPrev.nota_credito||0)+Number(v.nota_credito_usada);
+    }
+  }
   calcTotalVenta();
   const envio=parseFloat(document.getElementById('v-envio').value)||0;
   const _tr=calcTransporteVenta(envio, parseFloat(document.getElementById('v-envio-cobrado').value)||0);
@@ -3805,6 +3831,26 @@ function updateVenta(id){
   v.transportadora=document.getElementById('v-transportadora').value||'';
   v.numero_guia=document.getElementById('v-guia').value.trim()||'';
   v.costo_productos=Math.round(costoProd);
+  let cbUsado = 0, ncUsada = 0;
+  if (desc > 0 && cid) {
+    const c = getCliente(cid);
+    if (c) {
+      if (_ventaNotaCreditoAplicada > 0) {
+        ncUsada = Math.min(c.nota_credito || 0, _ventaNotaCreditoAplicada, desc);
+        c.nota_credito = Math.max(0, (c.nota_credito || 0) - ncUsada);
+      }
+      const remDesc = Math.max(0, desc - ncUsada);
+      if (_ventaCashbackAplicado > 0 && remDesc > 0) {
+        cbUsado = Math.min(c.cashback || 0, _ventaCashbackAplicado, remDesc);
+        c.cashback = Math.max(0, (c.cashback || 0) - cbUsado);
+      } else if (remDesc > 0 && metodos.includes('Cashback')) {
+        cbUsado = Math.min(c.cashback || 0, remDesc);
+        c.cashback = Math.max(0, (c.cashback || 0) - cbUsado);
+      }
+    }
+  }
+  v.cashback_usado = cbUsado;
+  v.nota_credito_usada = ncUsada;
   const cb=calcCashback(cid,desc,items);
   v.cashback_generado=cb;
   if(cb>0&&cid&&v.estado_pago==='confirmado'){const c=getCliente(cid);if(c)c.cashback=(c.cashback||0)+cb;}
@@ -3855,7 +3901,15 @@ function deleteVenta(id) {
   }
   if(!confirm('¿Eliminar esta venta?'))return;
   if(v){
-    if(v.cashback_generado&&v.id_cliente){const c=getCliente(v.id_cliente);if(c)c.cashback=Math.max(0,(c.cashback||0)-v.cashback_generado);}
+    if(v.id_cliente){
+      const c=getCliente(v.id_cliente);
+      if(c){
+        if(v.cashback_generado) c.cashback=Math.max(0,(c.cashback||0)-v.cashback_generado);
+        if(v.cashback_usado) c.cashback=(c.cashback||0)+Number(v.cashback_usado);
+        if(v.nota_credito_usada) c.nota_credito=(c.nota_credito||0)+Number(v.nota_credito_usada);
+        syncClienteToFirestore(c).catch(()=>{});
+      }
+    }
     const orig = v.origen_stock === 'cali' ? 'cali' : 'principal';
     getVentaDetalle(id).forEach(d=>{
       const p=getProducto(d.id_producto);
@@ -6418,7 +6472,7 @@ function renderGastos() {
     ${allG.map(g=>`<tr><td>${g.fecha}</td><td><span class="badge badge-gray" style="font-size:10px">${g.categoria.split('/')[0].trim()}</span>${g.id_venta?`<div style="font-size:9.5px;color:var(--ink3);margin-top:2px" class="text-mono">🔗 ${g.id_venta}</div>`:''}</td><td>${g.descripcion}</td><td class="fw-600 color-red">${fmt(g.monto)}</td><td><span class="badge ${g.tipo==='fijo'?'badge-gold':g.tipo==='variable'?'badge-blue':'badge-gray'}">${g.tipo}</span></td><td><button class="btn btn-xs btn-secondary" onclick="editGasto('${g.id}')" title="Editar" style="margin-right:4px">✏️</button><button class="btn btn-xs btn-danger" onclick="deleteGasto('${g.id}')">🗑</button></td></tr>`).join('')}
   </tbody></table>`;
 }
-function deleteGasto(id){if(!confirm('¿Eliminar?'))return;DB.gastos=DB.gastos.filter(g=>g.id!==id);saveDB();renderGastos();}
+function deleteGasto(id){if(!confirm('¿Eliminar?'))return;const g=DB.gastos.find(x=>x.id===id);DB.gastos=DB.gastos.filter(x=>x.id!==id);if(g)syncGastoToFirestore(g,true).catch(()=>{});saveDB();renderGastos();}
 
 // ══════════════════════════════════════════════════════════
 // FLUJO DE CAJA
@@ -6426,31 +6480,42 @@ function deleteGasto(id){if(!confirm('¿Eliminar?'))return;DB.gastos=DB.gastos.f
 function renderFlujo() {
   const mv=currentMonthVentas(),mg=currentMonthGastos();
   const ingresos=totalVentas(mv),egresos=totalGastos(mg)+totalCosto(mv),saldo=ingresos-egresos;
-  const gastosFijos=totalGastos(DB.gastos.filter(g=>g.tipo==='fijo'));
+  const gastosFijos=totalGastos(mg.filter(g=>g.tipo==='fijo'));
   const margenUnit=mv.length>0?(ingresos-totalCosto(mv))/mv.length:0;
-  const puntoEq=margenUnit>0?Math.ceil(gastosFijos/margenUnit):0;
+  const puntoEq=margenUnit>0&&gastosFijos>0?Math.ceil(gastosFijos/margenUnit):0;
   document.getElementById('flujo-kpis').innerHTML=`
     <div class="kpi-card"><div class="kpi-label">Ingresos Mes</div><div class="kpi-value kpi-up">${fmt(ingresos)}</div><div class="kpi-sub">Ventas confirmadas</div></div>
     <div class="kpi-card"><div class="kpi-label">Egresos Mes</div><div class="kpi-value kpi-down">${fmt(egresos)}</div><div class="kpi-sub">Costos + Gastos</div></div>
     <div class="kpi-card"><div class="kpi-label">Saldo Neto</div><div class="kpi-value ${saldo>=0?'kpi-up':'kpi-down'}">${fmt(saldo)}</div><div class="kpi-sub">${saldo>=0?'✓ Positivo':'⚠ Déficit'}</div></div>`;
-  const now=new Date();
-  const semanas=[0,1,2,3].map(w=>{
-    const s=new Date(now.getFullYear(),now.getMonth(),1+w*7),e=new Date(now.getFullYear(),now.getMonth(),Math.min(7+w*7,new Date(now.getFullYear(),now.getMonth()+1,0).getDate()));
-    const vS=mv.filter(v=>{const d=new Date(v.fecha);return d>=s&&d<=e});
-    const gS=mg.filter(g=>{const d=new Date(g.fecha);return d>=s&&d<=e});
-    return{label:`Sem ${w+1}`,ingresos:totalVentas(vS),egresos:totalGastos(gS)};
+  const [fy, fm] = getDashYM().split('-').map(Number);
+  const lastDay = new Date(fy, fm, 0).getDate();
+  const ymPrefix = `${fy}-${String(fm).padStart(2,'0')}-`;
+  const ranges = [
+    { label: 'Sem 1 (1–7)', d1: 1, d2: 7 },
+    { label: 'Sem 2 (8–14)', d1: 8, d2: 14 },
+    { label: 'Sem 3 (15–21)', d1: 15, d2: 21 },
+    { label: `Sem 4 (22–${lastDay})`, d1: 22, d2: lastDay }
+  ];
+  const semanas = ranges.map(r => {
+    const sStr = ymPrefix + String(r.d1).padStart(2,'0');
+    const eStr = ymPrefix + String(r.d2).padStart(2,'0');
+    const vS = mv.filter(v => v.fecha >= sStr && v.fecha <= eStr);
+    const gS = mg.filter(g => g.fecha >= sStr && g.fecha <= eStr);
+    const costosW = totalCosto(vS);
+    const gastosW = totalGastos(gS);
+    return { label: r.label, ingresos: totalVentas(vS), egresos: costosW + gastosW, costosW, gastosW };
   });
   const maxF=Math.max(...semanas.flatMap(s=>[s.ingresos,s.egresos]),100000);
   document.getElementById('flujo-chart').innerHTML=semanas.map(s=>`<div style="margin-bottom:16px">
     <div style="font-size:12px;font-weight:600;margin-bottom:6px">${s.label}</div>
     <div style="margin-bottom:4px"><div style="display:flex;justify-content:space-between;margin-bottom:2px"><span style="font-size:11px;color:var(--sage)">Ingresos</span><span style="font-size:11px">${fmt(s.ingresos)}</span></div><div class="progress-bar"><div class="progress-fill" style="width:${s.ingresos/maxF*100}%;background:var(--sage)"></div></div></div>
-    <div><div style="display:flex;justify-content:space-between;margin-bottom:2px"><span style="font-size:11px;color:var(--red)">Egresos</span><span style="font-size:11px">${fmt(s.egresos)}</span></div><div class="progress-bar"><div class="progress-fill" style="width:${s.egresos/maxF*100}%;background:var(--red)"></div></div></div>
+    <div title="Costos ventas: ${fmt(s.costosW)} + Gastos op.: ${fmt(s.gastosW)}"><div style="display:flex;justify-content:space-between;margin-bottom:2px"><span style="font-size:11px;color:var(--red)">Egresos (Costos + Gastos)</span><span style="font-size:11px">${fmt(s.egresos)}</span></div><div class="progress-bar"><div class="progress-fill" style="width:${s.egresos/maxF*100}%;background:var(--red)"></div></div></div>
   </div>`).join('');
   document.getElementById('equilibrio-body').innerHTML=`
-    <div style="text-align:center;padding:20px 0"><div style="font-size:48px;font-family:'Cormorant Garamond',serif;font-weight:700">${puntoEq||'—'}</div><div style="font-size:14px;color:var(--ink3);margin-top:4px">pedidos para cubrir costos fijos</div></div>
+    <div style="text-align:center;padding:20px 0"><div style="font-size:48px;font-family:'Cormorant Garamond',serif;font-weight:700">${puntoEq||'—'}</div><div style="font-size:14px;color:var(--ink3);margin-top:4px">pedidos para cubrir costos fijos del mes</div></div>
     <div class="separator"></div>
     <div style="font-size:13px">
-      <div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span>Gastos fijos:</span><span class="fw-600">${fmt(gastosFijos)}</span></div>
+      <div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span>Gastos fijos (mes):</span><span class="fw-600">${fmt(gastosFijos)}</span></div>
       <div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span>Margen por pedido:</span><span class="fw-600">${fmt(margenUnit)}</span></div>
       <div style="display:flex;justify-content:space-between;padding:6px 0"><span>Pedidos este mes:</span><span class="fw-600 ${mv.length>=puntoEq?'color-sage':'color-red'}">${mv.length} ${mv.length>=puntoEq?'✓':'⚠'}</span></div>
     </div>`;
@@ -6561,7 +6626,7 @@ function editProducto(id){
   populateWebFieldsModal(p);
   calcMargenProd();openModal('modal-producto');
 }
-function deleteProducto(id){if(!confirm('¿Eliminar?'))return;DB.productos=DB.productos.filter(p=>p.id!==id);saveDB();renderProductos();}
+function deleteProducto(id){if(!confirm('¿Eliminar?'))return;const p=DB.productos.find(x=>x.id===id);DB.productos=DB.productos.filter(x=>x.id!==id);if(p)syncProductoToFirestore(p,true).catch(()=>{});saveDB();renderProductos();}
 
 // ══════════════════════════════════════════════════════════
 // INSUMOS (MATERIAS PRIMAS FORMULAB)
@@ -7157,7 +7222,9 @@ function renderClientes() {
     <table><thead><tr><th>Nombre</th><th>Ciudad</th><th>Dirección</th><th>Canal</th><th>Compras</th><th>💜 Cashback</th><th></th></tr></thead><tbody>
     ${clientesPage.map(c=>{
       const cb=c.cashback||0;
-      return`<tr><td><div class="fw-600">${c.nombre}</div><div class="text-sm text-muted">${c.telefono||''}</div></td><td>${c.ciudad||'—'}</td><td style="font-size:12px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink3)" title="${c.direccion||''}">${c.direccion||'—'}</td><td><span class="badge badge-blue">${c.canal}</span></td><td class="fw-600">${fmt(totalComprasPorCliente[c.id]||0)}</td><td><span class="${cb>0?'cashback-pill':'text-muted'}">${cb>0?fmt(cb):'$0'}</span></td><td><div class="inline-actions"><button class="btn btn-xs btn-secondary" onclick="editCliente('${c.id}')">✏️</button><button class="btn btn-xs btn-danger" onclick="deleteCliente('${c.id}')">🗑</button></div></td></tr>`;
+      const nc=c.nota_credito||0;
+      const ncHtml=nc>0?`<div style="margin-top:3px"><span class="badge badge-green" style="font-size:10px" title="Saldo a favor por Nota de Crédito">📄 NC: ${fmt(nc)}</span></div>`:'';
+      return`<tr><td><div class="fw-600">${c.nombre}</div><div class="text-sm text-muted">${c.telefono||''}</div></td><td>${c.ciudad||'—'}</td><td style="font-size:12px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink3)" title="${c.direccion||''}">${c.direccion||'—'}</td><td><span class="badge badge-blue">${c.canal}</span></td><td class="fw-600">${fmt(totalComprasPorCliente[c.id]||0)}</td><td><span class="${cb>0?'cashback-pill':'text-muted'}">${cb>0?fmt(cb):'$0'}</span>${ncHtml}</td><td><div class="inline-actions"><button class="btn btn-xs btn-secondary" onclick="editCliente('${c.id}')">✏️</button><button class="btn btn-xs btn-danger" onclick="deleteCliente('${c.id}')">🗑</button></div></td></tr>`;
     }).join('')}
     </tbody></table>
     ${paginationControlsHTML(_clientesPage, totalPagesC, 'goToClientesPage')}`;
@@ -7176,10 +7243,10 @@ function editCliente(id){
   document.getElementById('c-club').checked=c.club_frescura||false;
   document.getElementById('c-cashback').value=c.cashback||0;
   const vcb=DB.ventas.filter(v=>v.id_cliente===id).reduce((a,v)=>a+(v.cashback_generado||0),0);
-  document.getElementById('c-cashback-info').innerHTML=`<div>Cashback generado históricamente: <strong>${fmt(vcb)}</strong></div><div>Saldo disponible actual: <strong class="cashback-pill">${fmt(c.cashback||0)}</strong></div>`;
+  document.getElementById('c-cashback-info').innerHTML=`<div>Cashback generado históricamente: <strong>${fmt(vcb)}</strong></div><div>Saldo cashback disponible: <strong class="cashback-pill">${fmt(c.cashback||0)}</strong></div>${(c.nota_credito||0)>0?`<div style="margin-top:4px">📄 Nota de crédito a favor: <strong class="color-sage">${fmt(c.nota_credito)}</strong></div>`:''}`;
   openModal('modal-cliente');
 }
-function deleteCliente(id){if(!confirm('¿Eliminar?'))return;DB.clientes=DB.clientes.filter(c=>c.id!==id);saveDB();renderClientes();}
+function deleteCliente(id){if(!confirm('¿Eliminar?'))return;const c=DB.clientes.find(x=>x.id===id);DB.clientes=DB.clientes.filter(x=>x.id!==id);if(c)syncClienteToFirestore(c,true).catch(()=>{});saveDB();renderClientes();}
 
 // ══════════════════════════════════════════════════════════
 // REPORTES
@@ -7381,7 +7448,7 @@ async function generateAIReport(tipo) {
   const prompts={
     semanal:`Eres el asistente de Frescura Natural Colombia. Genera reporte semanal ejecutivo. Datos: ventas=${ing}, costo=${costoV}, margen=${ing>0?((ing-costoV)/ing*100).toFixed(1):0}%, gastos=${gastos}, utilidad=${ing-costoV-gastos}, pedidos=${mv.length}, canal top=${getTopCanal(mv)}, stock bajo=${stockBajo.map(p=>p.nombre).join(', ')||'ninguno'}, cashback circulación=${totalCb}. Incluye: resumen de desempeño, 3 alertas clave, 3 recomendaciones concretas. En español.`,
     mensual:`Análisis mensual completo Frescura Natural. P&L: ingresos=${ing}, costo ventas=${costoV}, gastos=${gastos}, utilidad neta=${ing-costoV-gastos}. Cashback acumulado clientes: ${totalCb}. Muestras registradas mes: ${muestras}. Productos stock bajo: ${stockBajo.length}. Genera análisis de márgenes, recomendaciones para siguiente mes. En español.`,
-    inventario:`Analiza inventario Frescura Natural. Total productos activos: ${DB.productos.filter(p=>p.activo).length}. Sin stock: ${DB.productos.filter(p=>p.stock===0).map(p=>p.nombre).join(', ')||'ninguno'}. Stock bajo (<=mínimo): ${DB.productos.filter(p=>p.stock>0&&p.stock<=p.stock_min).map(p=>p.nombre+' ('+p.stock+')').join(', ')||'ninguno'}. Top 5 mayor capital inmovilizado: ${DB.productos.filter(p=>p.activo).sort((a,b)=>(b.costo*b.stock)-(a.costo*a.stock)).slice(0,5).map(p=>p.nombre+': $'+(p.costo*p.stock).toLocaleString('es-CO')).join(', ')}. Valor total stock: ${fmt(DB.productos.reduce((a,p)=>a+p.costo*p.stock,0))}. Identifica: reabastecimiento urgente, capital inmovilizado, baja rotación. En español.`,
+    inventario:`Analiza inventario Frescura Natural. Total productos activos: ${DB.productos.filter(p=>p.activo).length}. Sin stock: ${DB.productos.filter(p=>p.stock===0).map(p=>p.nombre).join(', ')||'ninguno'}. Stock bajo (<=mínimo): ${DB.productos.filter(p=>p.stock>0&&p.stock<=p.stock_min).map(p=>p.nombre+' ('+p.stock+')').join(', ')||'ninguno'}. Top 5 mayor capital inmovilizado: ${DB.productos.filter(p=>p.activo).sort((a,b)=>getFifoTotalValue(b,'principal')-getFifoTotalValue(a,'principal')).slice(0,5).map(p=>p.nombre+': $'+getFifoTotalValue(p,'principal').toLocaleString('es-CO')).join(', ')}. Valor total stock: ${fmt(DB.productos.reduce((a,p)=>a+getFifoTotalValue(p,'principal'),0))}. Identifica: reabastecimiento urgente, capital inmovilizado, baja rotación. En español.`,
     tributario:`Resumen tributario Frescura Natural para contador. Ingresos brutos mes: ${fmt(ing)}. Total gastos: ${fmt(gastos)}. Desglose por categoría: ${Object.entries(mg.reduce((a,g)=>{a[g.categoria]=(a[g.categoria]||0)+g.monto;return a;},{})).map(([k,v])=>k+': $'+v.toLocaleString('es-CO')).join(' | ')}. Gastos fijos: ${fmt(mg.filter(g=>g.tipo==='fijo').reduce((a,g)=>a+g.monto,0))}. Gastos variables: ${fmt(mg.filter(g=>g.tipo==='variable').reduce((a,g)=>a+g.monto,0))}. Utilidad bruta: ${fmt(ing-costoV)}. Genera tabla por categoría con totales. En español.`,
     cashback:`Analiza el programa de cashback de Frescura Natural. Cashback total en circulación: ${totalCb}. Clientes con cashback: ${DB.clientes.filter(c=>(c.cashback||0)>0).map(c=>({nombre:c.nombre,cashback:c.cashback})).join(', ')||'ninguno'}. Ventas del mes con cashback generado: ${mv.filter(v=>v.cashback_generado>0).length}. Cashback generado este mes: ${mv.reduce((a,v)=>a+(v.cashback_generado||0),0)}. Recuerda que aplica 5% en productos sin descuento. Analiza el impacto y da recomendaciones. En español.`
   };
@@ -7469,7 +7536,11 @@ function openModalVenta(){
   document.getElementById('v-cliente-dropdown').style.display='none';
   addVentaItem();
   calcTotalVenta();
+  _ventaCashbackAplicado = 0;
+  _ventaNotaCreditoAplicada = 0;
   document.getElementById('cashback-aplicar-zone').style.display='none';
+  const ncZone = document.getElementById('notacredito-aplicar-zone');
+  if (ncZone) ncZone.style.display='none';
   openModal('modal-venta');
 }
 
@@ -7514,23 +7585,51 @@ document.addEventListener('click', e=>{
   }
 });
 
+let _ventaCashbackAplicado = 0;
+let _ventaNotaCreditoAplicada = 0;
+
 function checkClienteCashback(){
   const cid=document.getElementById('v-cliente')?.value;
   const zone=document.getElementById('cashback-aplicar-zone');
-  if(!cid){zone.style.display='none';return;}
+  const ncZone=document.getElementById('notacredito-aplicar-zone');
+  _ventaCashbackAplicado = 0;
+  _ventaNotaCreditoAplicada = 0;
+  if(!cid){
+    if(zone) zone.style.display='none';
+    if(ncZone) ncZone.style.display='none';
+    return;
+  }
   const c=getCliente(cid);
-  if(c&&(c.cashback||0)>0){
+  if(zone && c && (c.cashback||0)>0){
     document.getElementById('cashback-disponible-txt').textContent=`${c.nombre} tiene ${fmt(c.cashback)} de cashback disponible.`;
     zone.style.display='flex';
-  } else {zone.style.display='none';}
+  } else if(zone) {zone.style.display='none';}
+
+  if(ncZone && c && (c.nota_credito||0)>0){
+    document.getElementById('notacredito-disponible-txt').textContent=`${c.nombre} tiene ${fmt(c.nota_credito)} en Nota de Crédito disponible.`;
+    ncZone.style.display='flex';
+  } else if(ncZone) {ncZone.style.display='none';}
 }
 
 function aplicarCashback(){
   const cid=document.getElementById('v-cliente').value;
   const c=getCliente(cid);if(!c||!c.cashback)return;
-  document.getElementById('v-descuento').value=c.cashback;
+  _ventaCashbackAplicado = c.cashback;
+  const curDesc = parseFloat(document.getElementById('v-descuento').value) || 0;
+  document.getElementById('v-descuento').value = Math.max(curDesc, _ventaCashbackAplicado + _ventaNotaCreditoAplicada);
   calcTotalVenta();
   document.getElementById('cashback-aplicar-zone').style.display='none';
+}
+
+function aplicarNotaCredito(){
+  const cid=document.getElementById('v-cliente').value;
+  const c=getCliente(cid);if(!c||!(c.nota_credito||0))return;
+  _ventaNotaCreditoAplicada = c.nota_credito;
+  const curDesc = parseFloat(document.getElementById('v-descuento').value) || 0;
+  document.getElementById('v-descuento').value = Math.max(curDesc, _ventaCashbackAplicado + _ventaNotaCreditoAplicada);
+  calcTotalVenta();
+  const ncZone = document.getElementById('notacredito-aplicar-zone');
+  if (ncZone) ncZone.style.display='none';
 }
 
 function addVentaItem(){
@@ -7736,10 +7835,31 @@ function saveVenta(){
   const venta={id:vid,fecha:document.getElementById('v-fecha').value,id_cliente:cid,canal_venta:document.getElementById('v-canal').value,origen_stock:origenStock,total_bruto:totalBruto,descuento:desc,costo_envio:envioCobrado,subtotal_productos:totalBruto-desc,costo_transporte:envio,transporte_pagado_por:_por,total_pagado:totalBruto+envioCobrado-desc,metodo_pago:Array.from(document.querySelectorAll('#v-pago-checks input:checked')).map(x=>x.value).join(' + ')||'No especificado',registrar_gasto_pasarela:_registrarGastoPasarelaVenta!==false,estado_pago:document.getElementById('v-estado-pago').value,estado_envio:document.getElementById('v-estado-envio').value||'preparando',transportadora:document.getElementById('v-transportadora').value||'',numero_guia:document.getElementById('v-guia').value.trim()||'',costo_productos:Math.round(costoProd),cashback_generado:0};
   const cb=calcCashback(cid, desc, items);
   venta.cashback_generado=cb;
-  // Apply cashback discount if used
-  if(desc>0&&cid){const c=getCliente(cid);if(c&&c.cashback>=desc)c.cashback=Math.max(0,c.cashback-desc);}
+  // Apply Nota de Crédito / Cashback discounts if used and persist exact amounts
+  let cbUsado = 0, ncUsada = 0;
+  const metodosVenta = Array.from(document.querySelectorAll('#v-pago-checks input:checked')).map(x=>x.value);
+  if (desc > 0 && cid) {
+    const c = getCliente(cid);
+    if (c) {
+      if (_ventaNotaCreditoAplicada > 0) {
+        ncUsada = Math.min(c.nota_credito || 0, _ventaNotaCreditoAplicada, desc);
+        c.nota_credito = Math.max(0, (c.nota_credito || 0) - ncUsada);
+      }
+      const remDesc = Math.max(0, desc - ncUsada);
+      if (_ventaCashbackAplicado > 0 && remDesc > 0) {
+        cbUsado = Math.min(c.cashback || 0, _ventaCashbackAplicado, remDesc);
+        c.cashback = Math.max(0, (c.cashback || 0) - cbUsado);
+      } else if (remDesc > 0 && metodosVenta.includes('Cashback')) {
+        cbUsado = Math.min(c.cashback || 0, remDesc);
+        c.cashback = Math.max(0, (c.cashback || 0) - cbUsado);
+      }
+      if (cbUsado > 0 || ncUsada > 0) syncClienteToFirestore(c).catch(()=>{});
+    }
+  }
+  venta.cashback_usado = cbUsado;
+  venta.nota_credito_usada = ncUsada;
   // Add cashback earned
-  if(cb>0&&cid&&venta.estado_pago==='confirmado'){const c=getCliente(cid);if(c)c.cashback=(c.cashback||0)+cb;}
+  if(cb>0&&cid&&venta.estado_pago==='confirmado'){const c=getCliente(cid);if(c){c.cashback=(c.cashback||0)+cb;syncClienteToFirestore(c).catch(()=>{});}}
   items.forEach(d=>{
     const p=getProducto(d.id_producto);
     if(p){
@@ -7831,17 +7951,21 @@ async function guardarDevolucion(){
 
   const monto = items.reduce((a,i)=>a+i.cantidad*i.precio_unitario,0);
 
-  // Restore stock (PEPS)
+  // Restore stock (PEPS) and compute exact returned cost
   const devCali = v.origen_stock === 'cali';
   const detsVenta = getVentaDetalle(ventaId);
+  let costoDevuelto = 0;
   items.forEach(i=>{
     const p=getProducto(i.id_producto);
     if(p){
       const detOrig = detsVenta.find(d => d.id_producto === p.id);
       const cUnit = detOrig?.costo_unitario ?? p.costo;
+      costoDevuelto += (Number(cUnit) || 0) * i.cantidad;
       restoreFifoLotesProducto(p, detOrig?.lotes_consumidos, i.cantidad, cUnit, devCali ? 'cali' : 'principal', v.fecha, i.cantidad);
-      DB.movimientos.push({id:uid('MOV'),fecha:today(),id_producto:p.id,tipo:'ajuste',cantidad:i.cantidad,costo_unitario:cUnit,referencia:ventaId,nota:'Devolución venta '+ventaId+(devCali?' (📍 Stock Cali)':'')});
+      const movDev = {id:uid('MOV'),fecha:today(),id_producto:p.id,tipo:'ajuste',cantidad:i.cantidad,costo_unitario:cUnit,referencia:ventaId,nota:'Devolución venta '+ventaId+(devCali?' (📍 Stock Cali)':'')};
+      DB.movimientos.push(movDev);
       syncProductoToFirestore(p).catch(()=>{});
+      syncMovimientoToFirestore(movDev).catch(()=>{});
     }
   });
 
@@ -7849,17 +7973,26 @@ async function guardarDevolucion(){
   if(tipo==='reembolso'){
     v.total_pagado = Math.max(0, (v.total_pagado||0) - monto);
     v.subtotal_productos = Math.max(0, ventaNeta(v) - monto);
+    v.costo_productos = Math.max(0, Math.round((v.costo_productos || 0) - costoDevuelto));
     v.tiene_devolucion = true;
     sincronizarGastoPasarela(v);
+    syncVentaToFirestore(v, detsVenta).catch(()=>{});
   } else if(tipo==='nota_credito'){
     const c=getCliente(v.id_cliente);
-    if(c) c.nota_credito = (c.nota_credito||0) + monto;
+    if(c){
+      c.nota_credito = (c.nota_credito||0) + monto;
+      syncClienteToFirestore(c).catch(()=>{});
+    }
     v.tiene_devolucion = true;
+    syncVentaToFirestore(v, detsVenta).catch(()=>{});
   } else {
     v.tiene_devolucion = true; // cambio: just flag it, no financial change
+    syncVentaToFirestore(v, detsVenta).catch(()=>{});
   }
 
-  DB.devoluciones.push({id:uid('DEV'), fecha:today(), venta_id:ventaId, cliente_id:v.id_cliente||null, items, tipo, monto, motivo});
+  const devObj = {id:uid('DEV'), fecha:today(), venta_id:ventaId, cliente_id:v.id_cliente||null, items, tipo, monto, costo_devuelto: Math.round(costoDevuelto), motivo};
+  DB.devoluciones.push(devObj);
+  syncDevolucionToFirestore(devObj).catch(()=>{});
   await saveDB();
   closeModal('modal-devolucion');
   renderDevoluciones();
@@ -9599,6 +9732,12 @@ async function loginWithBiometrics() {
     const assertion = await navigator.credentials.get(getOptions);
     if (!assertion) throw new Error('Verificación cancelada.');
 
+    // Verificar que exista una sesión Firebase Auth real (no anónima) persistida en este dispositivo
+    const fbUser = await waitForFirebaseAuth();
+    if (!fbUser || fbUser.isAnonymous || (fbUser.email && fbUser.email.endsWith('@frescura-admin.app'))) {
+      throw new Error('Tu sesión de Firebase expiró. Ingresa una vez con tu email y contraseña para reactivar Face ID.');
+    }
+
     // Autenticación exitosa
     _currentRole = 'admin';
     sessionStorage.setItem('fn_auth', 'admin');
@@ -9646,23 +9785,17 @@ async function initLoginBiometrics() {
 }
 
 async function enrollFaceIdFromLogin() {
+  const email = (document.getElementById('login-email')?.value || '').trim();
   const pwd = (document.getElementById('login-pwd')?.value || '').trim();
-  const masterPwd = localStorage.getItem('fn_admin_pwd') || 'frescura2024';
-  if (!pwd) {
-    showLoginError('Ingresa tu contraseña de administrador para autorizar Face ID');
-    document.getElementById('login-pwd')?.focus();
+  if (!email || !pwd) {
+    showLoginError('Ingresa tu email y contraseña de administrador para autorizar Face ID');
+    document.getElementById(!email ? 'login-email' : 'login-pwd')?.focus();
     return;
   }
-  let valid = (pwd === masterPwd);
-  const email = (document.getElementById('login-email')?.value || '').trim();
-  if (!valid && email) {
-    try {
-      await firebase.auth().signInWithEmailAndPassword(email, pwd);
-      valid = true;
-    } catch(e){}
-  }
-  if (!valid) {
-    showLoginError('Contraseña incorrecta');
+  try {
+    await firebase.auth().signInWithEmailAndPassword(email, pwd);
+  } catch(e) {
+    showLoginError('Email o contraseña incorrectos');
     return;
   }
 
@@ -9703,32 +9836,44 @@ async function _postAdminLogin() {
   await initApp();
 }
 
-// ── Admin login ──────────────────────────────────────────────
+function waitForFirebaseAuth(timeoutMs = 2500) {
+  return new Promise(resolve => {
+    if (firebase.auth().currentUser) { resolve(firebase.auth().currentUser); return; }
+    let settled = false;
+    const timer = setTimeout(() => { if (!settled) { settled = true; unsub(); resolve(firebase.auth().currentUser); } }, timeoutMs);
+    const unsub = firebase.auth().onAuthStateChanged(user => {
+      if (!settled) { settled = true; clearTimeout(timer); unsub(); resolve(user); }
+    });
+  });
+}
+
+// ── Admin login (100% Firebase Auth, sin contraseñas hardcodeadas) ──
 async function doLogin() {
   const email = (document.getElementById('login-email')?.value || '').trim();
   const pwd   = (document.getElementById('login-pwd')?.value || '').trim();
 
+  if (!email) {
+    showLoginError('Ingresa tu email de administrador');
+    document.getElementById('login-email')?.focus();
+    return;
+  }
   if (!pwd) {
     showLoginError('Ingresa tu contraseña de acceso');
+    document.getElementById('login-pwd')?.focus();
     return;
   }
 
-  // 1) Intentar Firebase Auth si se proporcionó email
-  if (email) {
-    try {
-      await firebase.auth().signInWithEmailAndPassword(email, pwd);
-      await _postAdminLogin();
+  try {
+    const cred = await firebase.auth().signInWithEmailAndPassword(email, pwd);
+    if (cred.user?.email && cred.user.email.endsWith('@frescura-admin.app')) {
+      await firebase.auth().signOut();
+      showLoginError('Esta cuenta es de distribuidor. Ingresa por el Portal de Distribuidores.');
       return;
-    } catch (e) {
-      console.warn('[Firebase Auth] Login falló, comprobando contraseña maestra:', e.code);
     }
-  }
-
-  // 2) Fallback con contraseña administrativa (frescura2024 o personalizada)
-  const masterPwd = localStorage.getItem('fn_admin_pwd') || 'frescura2024';
-  if (pwd === masterPwd) {
     await _postAdminLogin();
     return;
+  } catch (e) {
+    console.warn('[Firebase Auth] Login falló:', e.code);
   }
 
   showLoginError('Email o contraseña incorrectos');
@@ -12143,13 +12288,17 @@ async function restaurarBackup(backupId) {
 }
 
 async function initApp() {
-  // Sign in anonymously to Firebase so Firestore security rules can require request.auth != null
-  try {
-    if (!firebase.auth().currentUser) {
-      await firebase.auth().signInAnonymously();
-    }
-  } catch(e) {
-    console.warn('[Firebase Auth] No se pudo iniciar sesión anónima:', e.message);
+  // Esperar hidratación de Firebase Auth y exigir sesión administrativa real (sin acceso anónimo)
+  const fbUser = await waitForFirebaseAuth();
+  const authSession = sessionStorage.getItem('fn_auth');
+  if (!authSession || (authSession === 'admin' && (!fbUser || fbUser.isAnonymous || (fbUser.email && fbUser.email.endsWith('@frescura-admin.app'))))) {
+    sessionStorage.removeItem('fn_auth');
+    const fbLoader0 = document.getElementById('fb-loading');
+    if (fbLoader0) fbLoader0.style.display = 'none';
+    const ls0 = document.getElementById('login-screen');
+    if (ls0) ls0.style.display = 'flex';
+    initLoginBiometrics();
+    return;
   }
 
   // Load saved Groq API key

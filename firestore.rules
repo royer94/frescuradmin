@@ -7,9 +7,12 @@ service cloud.firestore {
       return request.auth != null;
     }
     
-    // Función auxiliar: ¿es administrador verificado o sesión autorizada del ERP?
+    // Función auxiliar: ¿es administrador verificado con Firebase Auth (no anónimo ni distribuidor)?
     function isAdmin() {
-      return isAuthenticated();
+      return isAuthenticated()
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && request.auth.token.email != null
+        && !request.auth.token.email.matches('.*@frescura-admin\\.app$');
     }
     
     // Función auxiliar: ¿es el distribuidor dueño de su registro?
@@ -36,8 +39,12 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Insumos y Materias Primas de FormuLab (API Vercel / FormuLab / ERP)
+    // Insumos, Materias Primas y Lotes de Producción de FormuLab (API Vercel / FormuLab / ERP)
     match /insumos/{document=**} {
+      allow read, write: if true;
+    }
+
+    match /lotes_produccion/{document=**} {
       allow read, write: if true;
     }
 
