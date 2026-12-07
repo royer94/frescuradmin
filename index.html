@@ -1212,7 +1212,8 @@ html, body {
             <button class="btn btn-secondary" onclick="exportData()">⬇️ Exportar datos (backup JSON)</button>
             <button class="btn btn-secondary" onclick="importData()">⬆️ Importar datos</button>
             <button class="btn btn-secondary" onclick="verBackupsDisponibles()">🗓️ Ver backups automáticos</button>
-            <button class="btn btn-secondary" onclick="compactarBaseDatos()" title="Limpia lotes agotados antiguos y optimiza el tamaño en Firestore">🧹 Optimizar / Compactar DB</button>
+            <button class="btn btn-primary" onclick="openModalArchivosAnuales()" title="Archiva años cerrados en documentos separados de Firestore para liberar espacio en admin/db">📦 Archivos por Año (1 MB/año)</button>
+            <button class="btn btn-secondary" onclick="compactarBaseDatos()" title="Limpia lotes agotados antiguos y optimiza el tamaño en Firestore">🧹 Compactar DB</button>
           </div>
           <p style="font-size:11px;color:var(--ink3);margin-top:12px">⚠️ Importar reemplaza todos los datos actuales. Exporta primero como respaldo.</p>
         </div>
@@ -1843,6 +1844,30 @@ html, body {
     <div class="modal-footer">
       <button class="btn btn-secondary" onclick="closeModal('modal-lotes-fifo')">Cancelar</button>
       <button class="btn btn-primary" onclick="saveModalLotesFifo()">💾 Guardar Lotes PEPS</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: ARCHIVOS ANUALES (PARTICIONADO POR AÑO EN FIRESTORE) -->
+<div class="modal-overlay" id="modal-archivos-anuales" onclick="if(event.target===this)closeModal('modal-archivos-anuales')">
+  <div class="modal modal-lg" style="max-width:780px">
+    <div class="modal-header">
+      <div>
+        <span class="modal-title">📦 Archivos Anuales · Particionado por Año</span>
+        <div style="font-size:12px;color:var(--ink3);margin-top:2px">Cada año archivado vive en su propio documento de 1 MB en Firestore (<code>admin/archivo_AAAA</code>) sin perder historial ni saldos de clientes.</div>
+      </div>
+      <button class="modal-close" onclick="closeModal('modal-archivos-anuales')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="arch-storage-bar" style="margin-bottom:14px;padding:10px 12px;border-radius:var(--r);background:var(--bg2);border:1px solid var(--border);font-size:12.5px"></div>
+      <div style="font-size:12px;font-weight:700;color:var(--ink2);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Años presentes en la base activa (admin/db)</div>
+      <div id="arch-active-years" style="margin-bottom:16px"></div>
+      <div style="font-size:12px;font-weight:700;color:var(--ink2);text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">Años ya archivados en la nube</div>
+      <div id="arch-saved-years"></div>
+      <div id="arch-preview-zone" style="display:none;margin-top:16px;padding-top:14px;border-top:1px solid var(--border)"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="closeModal('modal-archivos-anuales')">Cerrar</button>
     </div>
   </div>
 </div>
@@ -2655,6 +2680,7 @@ function _applyDB(data) {
   if (!data.devoluciones) data.devoluciones = [];
   if (!data.insumos) data.insumos = [];
   if (!data.lotes_produccion) data.lotes_produccion = [];
+  if (!Array.isArray(data.archivos_anuales)) data.archivos_anuales = [];
   (data.insumos || []).forEach(ins => {
     if (!ins.sku) ins.sku = ins.id || '';
     if (!ins.commercial_name) ins.commercial_name = ins.nombre || '';
@@ -3192,6 +3218,355 @@ Esto descargará primero un respaldo JSON automático y luego compactará lotes 
   showAdminToast(`✓ Base optimizada: ${before.kb} KB → ${after.kb} KB (${removedLots} lotes agotados compactados)`);
 }
 
+// ── PARTICIONADO Y ARCHIVO POR AÑO (admin/archivo_AAAA) ──
+function getResumenAniosActivos() {
+  const yearsSet = new Set();
+  (DB.ventas || []).forEach(v => { if (v.fecha && v.fecha.length >= 4) yearsSet.add(v.fecha.slice(0, 4)); });
+  (DB.movimientos || []).forEach(m => { if (m.fecha && m.fecha.length >= 4) yearsSet.add(m.fecha.slice(0, 4)); });
+  (DB.gastos || []).forEach(g => { if (g.fecha && g.fecha.length >= 4) yearsSet.add(g.fecha.slice(0, 4)); });
+  (DB.muestras || []).forEach(m => { if (m.fecha && m.fecha.length >= 4) yearsSet.add(m.fecha.slice(0, 4)); });
+  (DB.devoluciones || []).forEach(d => { if (d.fecha && d.fecha.length >= 4) yearsSet.add(d.fecha.slice(0, 4)); });
+
+  const curYear = String(new Date().getFullYear());
+  return [...yearsSet].sort().reverse().map(yr => {
+    const pref = yr + '-';
+    const ventas = (DB.ventas || []).filter(v => (v.fecha || '').startsWith(pref));
+    const vIds = new Set(ventas.map(v => v.id));
+    const detalles = (DB.detalle_ventas || []).filter(d => vIds.has(d.id_venta));
+    const movs = (DB.movimientos || []).filter(m => (m.fecha || '').startsWith(pref));
+    const gastos = (DB.gastos || []).filter(g => (g.fecha || '').startsWith(pref));
+    const muestras = (DB.muestras || []).filter(m => (m.fecha || '').startsWith(pref));
+    const devs = (DB.devoluciones || []).filter(d => (d.fecha || '').startsWith(pref));
+    const estBytes = new Blob([JSON.stringify({ ventas, detalles, movs, gastos, muestras, devs })]).size;
+    return {
+      anio: yr,
+      esActual: yr === curYear,
+      ventasCount: ventas.length,
+      detallesCount: detalles.length,
+      movsCount: movs.length,
+      gastosCount: gastos.length,
+      muestrasCount: muestras.length,
+      devsCount: devs.length,
+      kb: Math.max(1, Math.round(estBytes / 1024))
+    };
+  });
+}
+
+function buildArchivePackageForYear(anio) {
+  const pref = String(anio) + '-';
+  const ventas = (DB.ventas || []).filter(v => (v.fecha || '').startsWith(pref));
+  const vIds = new Set(ventas.map(v => v.id));
+  const detalle_ventas = (DB.detalle_ventas || []).filter(d => vIds.has(d.id_venta));
+  const movimientos = (DB.movimientos || []).filter(m => (m.fecha || '').startsWith(pref));
+  const gastos = (DB.gastos || []).filter(g => (g.fecha || '').startsWith(pref));
+  const muestras = (DB.muestras || []).filter(m => (m.fecha || '').startsWith(pref));
+  const devoluciones = (DB.devoluciones || []).filter(d => (d.fecha || '').startsWith(pref));
+
+  // Calcular deltas por cliente (cashback neto y total compras confirmadas) para preservar saldos exactos al archivar
+  const clienteDeltas = {};
+  ventas.filter(v => v.estado_pago === 'confirmado' && v.id_cliente).forEach(v => {
+    const cid = v.id_cliente;
+    if (!clienteDeltas[cid]) clienteDeltas[cid] = { compras: 0, cashback_neto: 0 };
+    clienteDeltas[cid].compras += (Number(v.total_pagado) || 0);
+    const items = detalle_ventas.filter(d => d.id_venta === v.id);
+    const cbGen = calcCashback(cid, v.descuento || 0, items);
+    const cbUsado = Number(v.cashback_usado) || 0;
+    clienteDeltas[cid].cashback_neto += (cbGen - cbUsado);
+  });
+
+  const conf = ventas.filter(v => v.estado_pago === 'confirmado');
+  const ingresos = totalVentas(conf);
+  const costos = totalCosto(conf);
+  const totalG = totalGastos(gastos);
+
+  return {
+    anio: String(anio),
+    doc_id: 'archivo_' + anio,
+    archivado_en: new Date().toISOString(),
+    ventas,
+    detalle_ventas,
+    movimientos,
+    gastos,
+    muestras,
+    devoluciones,
+    cliente_deltas: clienteDeltas,
+    resumen: {
+      ventas_count: ventas.length,
+      gastos_count: gastos.length,
+      movimientos_count: movimientos.length,
+      ingresos,
+      costos,
+      gastos: totalG,
+      utilidad: ingresos - costos - totalG
+    }
+  };
+}
+
+function mergeArchiveById(existingArr = [], newArr = []) {
+  const map = new Map();
+  (existingArr || []).forEach(x => { if (x && x.id) map.set(x.id, x); });
+  (newArr || []).forEach(x => { if (x && x.id) map.set(x.id, x); });
+  return Array.from(map.values());
+}
+
+async function openModalArchivosAnuales() {
+  const st = calcDbStorageStats();
+  const barEl = document.getElementById('arch-storage-bar');
+  if (barEl) {
+    barEl.innerHTML = `<strong>Uso actual de <code>admin/db</code>:</strong> <span class="text-mono fw-600">${st.kb} KB / 1.024 KB (${st.pct.toFixed(1)}%)</span>`;
+  }
+  const activeEl = document.getElementById('arch-active-years');
+  const anosActivos = getResumenAniosActivos();
+  if (activeEl) {
+    activeEl.innerHTML = anosActivos.length === 0
+      ? '<div class="text-muted" style="font-size:12px">No hay registros históricos para archivar.</div>'
+      : `<table><thead><tr><th>Año</th><th>Ventas</th><th>Movimientos</th><th>Gastos</th><th>Peso aprox.</th><th></th></tr></thead><tbody>
+        ${anosActivos.map(a => `<tr>
+          <td class="fw-600 text-mono">${a.anio} ${a.esActual ? '<span class="badge badge-blue" style="font-size:9.5px;margin-left:4px">Año actual</span>' : '<span class="badge badge-gold" style="font-size:9.5px;margin-left:4px">Cerrado</span>'}</td>
+          <td>${a.ventasCount}</td>
+          <td>${a.movsCount}</td>
+          <td>${a.gastosCount}</td>
+          <td class="text-mono">~${a.kb} KB</td>
+          <td style="text-align:right">
+            <button class="btn btn-xs ${a.esActual ? 'btn-secondary' : 'btn-primary'}" onclick="archivarAnioEnFirestore('${a.anio}')">📦 Archivar ${a.anio}</button>
+          </td>
+        </tr>`).join('')}
+      </tbody></table>`;
+  }
+
+  const savedEl = document.getElementById('arch-saved-years');
+  const prevZone = document.getElementById('arch-preview-zone');
+  if (prevZone) { prevZone.style.display = 'none'; prevZone.innerHTML = ''; }
+  if (savedEl) {
+    savedEl.innerHTML = '<div style="font-size:12px;color:var(--ink3);font-style:italic">Consultando archivos en Firestore...</div>';
+  }
+  openModal('modal-archivos-anuales');
+
+  try {
+    const snap = await _db.collection('admin').get();
+    const docs = snap.docs
+      .filter(d => d.id.startsWith('archivo_'))
+      .map(d => {
+        const raw = d.data() || {};
+        return {
+          doc_id: d.id,
+          anio: raw.anio || d.id.replace('archivo_', ''),
+          archivado_en: raw.archivado_en || '',
+          resumen: raw.resumen || {},
+          kb: raw.data ? Math.max(1, Math.round(raw.data.length / 1024)) : 0
+        };
+      })
+      .sort((a, b) => String(b.anio).localeCompare(String(a.anio)));
+
+    DB.archivos_anuales = docs;
+    if (savedEl) {
+      savedEl.innerHTML = docs.length === 0
+        ? '<div style="font-size:12px;color:var(--ink3);padding:10px;background:var(--bg2);border-radius:var(--r)">Aún no hay años archivados en Firestore. Cuando archives un año aparecerá aquí para consulta, descarga o restauración.</div>'
+        : `<table><thead><tr><th>Año</th><th>Ventas</th><th>Ingresos</th><th>Utilidad</th><th>Peso</th><th>Acciones</th></tr></thead><tbody>
+          ${docs.map(d => `<tr>
+            <td class="fw-600 text-mono">${escapeHtml(d.anio)}</td>
+            <td>${d.resumen?.ventas_count ?? '—'}</td>
+            <td class="color-sage fw-600">${d.resumen?.ingresos != null ? fmt(d.resumen.ingresos) : '—'}</td>
+            <td class="fw-600">${d.resumen?.utilidad != null ? fmt(d.resumen.utilidad) : '—'}</td>
+            <td class="text-mono">${d.kb} KB</td>
+            <td style="white-space:nowrap">
+              <button class="btn btn-xs btn-secondary" onclick="consultarArchivoAnual('${escapeHtml(d.anio)}')" title="Ver resumen y ventas archivadas">👁️ Ver</button>
+              <button class="btn btn-xs btn-secondary" onclick="descargarArchivoAnual('${escapeHtml(d.anio)}')" title="Descargar archivo JSON completo">⬇️</button>
+              <button class="btn btn-xs btn-gold" onclick="restaurarArchivoAnual('${escapeHtml(d.anio)}')" title="Volver a unir este año a la base activa">♻️ Restaurar</button>
+            </td>
+          </tr>`).join('')}
+        </tbody></table>`;
+    }
+  } catch (e) {
+    if (savedEl) savedEl.innerHTML = `<div class="alert-strip alert-warning">Error consultando archivos en Firestore: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+async function archivarAnioEnFirestore(anio) {
+  const curYear = String(new Date().getFullYear());
+  const avisoActual = anio === curYear
+    ? `⚠️ ATENCIÓN: ${anio} es el año EN CURSO. Normalmente solo se archivan años cerrados.
+
+`
+    : '';
+  const pkg = buildArchivePackageForYear(anio);
+  if (pkg.ventas.length === 0 && pkg.movimientos.length === 0 && pkg.gastos.length === 0) {
+    showAdminToast(`ℹ️ No hay registros de ${anio} para archivar`);
+    return;
+  }
+  if (!confirm(`${avisoActual}¿Archivar todo el historial del año ${anio}?
+
+• Ventas: ${pkg.ventas.length}
+• Movimientos: ${pkg.movimientos.length}
+• Gastos: ${pkg.gastos.length}
+
+Se descargará primero un respaldo JSON local, se guardará en Firestore (admin/archivo_${anio}) preservando intactos el cashback y el historial de compras de clientes, y luego se liberará espacio en admin/db.`)) return;
+
+  try {
+    // 1. Respaldo JSON local automático previo
+    exportData();
+
+    // 2. Fusionar si ya existía un archivo parcial del mismo año
+    const docRef = _db.collection('admin').doc(pkg.doc_id);
+    let finalPkg = pkg;
+    const prevSnap = await docRef.get();
+    if (prevSnap.exists && prevSnap.data()?.data) {
+      const prevData = JSON.parse(prevSnap.data().data);
+      const mergedDeltas = { ...(prevData.cliente_deltas || {}) };
+      Object.entries(pkg.cliente_deltas || {}).forEach(([cid, d]) => {
+        if (!mergedDeltas[cid]) mergedDeltas[cid] = { compras: 0, cashback_neto: 0 };
+        mergedDeltas[cid].compras += d.compras;
+        mergedDeltas[cid].cashback_neto += d.cashback_neto;
+      });
+      const mVentas = mergeArchiveById(prevData.ventas, pkg.ventas);
+      const mDet = mergeArchiveById(prevData.detalle_ventas, pkg.detalle_ventas);
+      const mMovs = mergeArchiveById(prevData.movimientos, pkg.movimientos);
+      const mGastos = mergeArchiveById(prevData.gastos, pkg.gastos);
+      const mMuestras = mergeArchiveById(prevData.muestras, pkg.muestras);
+      const mDevs = mergeArchiveById(prevData.devoluciones, pkg.devoluciones);
+      const conf = mVentas.filter(v => v.estado_pago === 'confirmado');
+      const ing = totalVentas(conf), cos = totalCosto(conf), gas = totalGastos(mGastos);
+      finalPkg = {
+        anio: String(anio),
+        doc_id: pkg.doc_id,
+        archivado_en: new Date().toISOString(),
+        ventas: mVentas,
+        detalle_ventas: mDet,
+        movimientos: mMovs,
+        gastos: mGastos,
+        muestras: mMuestras,
+        devoluciones: mDevs,
+        cliente_deltas: mergedDeltas,
+        resumen: { ventas_count: mVentas.length, gastos_count: mGastos.length, movimientos_count: mMovs.length, ingresos: ing, costos: cos, gastos: gas, utilidad: ing - cos - gas }
+      };
+    }
+
+    const serializedArch = JSON.stringify(finalPkg);
+    if (serializedArch.length > 1000000) {
+      alert(`⚠️ El archivo del año ${anio} pesa ${Math.round(serializedArch.length / 1024)} KB (cerca de 1 MB). Por seguridad no se dividió automáticamente; exporta el backup JSON primero.`);
+      return;
+    }
+
+    // 3. Guardar en Firestore primero (si esto falla, admin/db NO se toca)
+    await docRef.set({
+      anio: String(anio),
+      archivado_en: finalPkg.archivado_en,
+      resumen: finalPkg.resumen,
+      data: serializedArch
+    });
+
+    // 4. Preservar deltas de clientes (cashback y compras totales) y depurar registros de admin/db
+    Object.entries(pkg.cliente_deltas || {}).forEach(([cid, d]) => {
+      const c = getCliente(cid);
+      if (c) {
+        c.compras_archivadas = (Number(c.compras_archivadas) || 0) + (Number(d.compras) || 0);
+        c.cashback_archivado = Math.max(0, (Number(c.cashback_archivado) || 0) + (Number(d.cashback_neto) || 0));
+      }
+    });
+
+    const vIds = new Set(pkg.ventas.map(v => v.id));
+    const pref = String(anio) + '-';
+    DB.ventas = (DB.ventas || []).filter(v => !vIds.has(v.id));
+    DB.detalle_ventas = (DB.detalle_ventas || []).filter(d => !vIds.has(d.id_venta));
+    DB.movimientos = (DB.movimientos || []).filter(m => !(m.fecha || '').startsWith(pref));
+    DB.gastos = (DB.gastos || []).filter(g => !(g.fecha || '').startsWith(pref));
+    DB.muestras = (DB.muestras || []).filter(m => !(m.fecha || '').startsWith(pref));
+    DB.devoluciones = (DB.devoluciones || []).filter(d => !(d.fecha || '').startsWith(pref));
+
+    recalcCashbackHistorico();
+    await saveDB();
+    renderDbHealthWidget();
+    await openModalArchivosAnuales();
+    showAdminToast(`✓ Año ${anio} archivado en admin/archivo_${anio}. Espacio liberado en admin/db.`);
+  } catch (err) {
+    console.error('[archivarAnioEnFirestore]', err);
+    alert('⚠️ No se pudo archivar el año ' + anio + ': ' + err.message + '\n\nTus datos activos NO fueron modificados.');
+  }
+}
+
+async function consultarArchivoAnual(anio) {
+  const prevZone = document.getElementById('arch-preview-zone');
+  if (!prevZone) return;
+  prevZone.style.display = 'block';
+  prevZone.innerHTML = '<div style="font-size:12px;color:var(--ink3);font-style:italic">Cargando archivo ' + escapeHtml(anio) + '...</div>';
+  try {
+    const snap = await _db.collection('admin').doc('archivo_' + anio).get();
+    if (!snap.exists || !snap.data()?.data) { prevZone.innerHTML = '<div class="alert-strip alert-warning">Archivo no encontrado</div>'; return; }
+    const arch = JSON.parse(snap.data().data);
+    const r = arch.resumen || {};
+    const ultVentas = [...(arch.ventas || [])].sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || ''))).slice(0, 15);
+    prevZone.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
+        <strong>👁️ Consulta de Archivo ${escapeHtml(anio)} (solo lectura)</strong>
+        <button class="btn btn-xs btn-secondary" onclick="document.getElementById('arch-preview-zone').style.display='none'">Ocultar</button>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;font-size:12px">
+        <span class="badge badge-green">Ingresos: ${fmt(r.ingresos || 0)}</span>
+        <span class="badge badge-gray">Costos: ${fmt(r.costos || 0)}</span>
+        <span class="badge badge-red">Gastos: ${fmt(r.gastos || 0)}</span>
+        <span class="badge badge-blue">Utilidad Neta: ${fmt(r.utilidad || 0)}</span>
+      </div>
+      <div class="table-wrap" style="max-height:220px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--r)">
+        <table><thead><tr><th>Fecha</th><th>ID</th><th>Canal</th><th>Total</th><th>Costo</th></tr></thead><tbody>
+          ${ultVentas.map(v => `<tr><td>${escapeHtml(v.fecha || '')}</td><td class="text-mono text-sm">${escapeHtml(v.id || '')}</td><td>${escapeHtml(v.canal_venta || '')}</td><td class="fw-600">${fmt(v.total_pagado || 0)}</td><td>${fmt(v.costo_productos || 0)}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--ink3)">Sin ventas en este archivo</td></tr>'}
+        </tbody></table>
+      </div>
+      <div style="font-size:11px;color:var(--ink3);margin-top:6px">Mostrando hasta 15 ventas recientes de ${arch.ventas?.length || 0} archivadas. Usa ⬇️ para descargar el JSON completo.</div>`;
+  } catch (e) {
+    prevZone.innerHTML = `<div class="alert-strip alert-warning">Error: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+async function descargarArchivoAnual(anio) {
+  try {
+    const snap = await _db.collection('admin').doc('archivo_' + anio).get();
+    if (!snap.exists || !snap.data()?.data) { alert('Archivo no encontrado'); return; }
+    const blob = new Blob([snap.data().data], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `frescura-archivo-${anio}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  } catch (e) { alert('Error al descargar archivo: ' + e.message); }
+}
+
+async function restaurarArchivoAnual(anio) {
+  if (!confirm(`¿Restaurar los registros del año ${anio} de vuelta a la base activa (admin/db)?
+
+Se volverán a integrar ventas, detalles, movimientos y gastos sin duplicar saldos de clientes.`)) return;
+  try {
+    const docRef = _db.collection('admin').doc('archivo_' + anio);
+    const snap = await docRef.get();
+    if (!snap.exists || !snap.data()?.data) { alert('Archivo no encontrado'); return; }
+    const arch = JSON.parse(snap.data().data);
+
+    // Revertir deltas archivados en clientes antes de re-incorporar las ventas
+    Object.entries(arch.cliente_deltas || {}).forEach(([cid, d]) => {
+      const c = getCliente(cid);
+      if (c) {
+        c.compras_archivadas = Math.max(0, (Number(c.compras_archivadas) || 0) - (Number(d.compras) || 0));
+        c.cashback_archivado = Math.max(0, (Number(c.cashback_archivado) || 0) - (Number(d.cashback_neto) || 0));
+      }
+    });
+
+    DB.ventas = mergeArchiveById(DB.ventas, arch.ventas);
+    DB.detalle_ventas = mergeArchiveById(DB.detalle_ventas, arch.detalle_ventas);
+    DB.movimientos = mergeArchiveById(DB.movimientos, arch.movimientos);
+    DB.gastos = mergeArchiveById(DB.gastos, arch.gastos);
+    DB.muestras = mergeArchiveById(DB.muestras, arch.muestras);
+    DB.devoluciones = mergeArchiveById(DB.devoluciones, arch.devoluciones);
+
+    recalcCashbackHistorico();
+    await saveDB();
+    await docRef.delete();
+    renderDbHealthWidget();
+    await openModalArchivosAnuales();
+    showAdminToast(`✓ Año ${anio} restaurado a la base activa correctamente`);
+  } catch (e) {
+    alert('Error al restaurar archivo: ' + e.message);
+  }
+}
+
 function downloadCSV(filename, headers, rows) {
   const escCsv = val => {
     const s = val == null ? '' : String(val);
@@ -3389,7 +3764,7 @@ function calcCashback(clienteId, descuentoAplicado, itemsArray) {
 
 // Recalcula cashback de todas las ventas existentes y saldos de clientes (descontando cashback redimido)
 function recalcCashbackHistorico() {
-  DB.clientes.forEach(c => { c.cashback = 0; });
+  DB.clientes.forEach(c => { c.cashback = Math.max(0, Number(c.cashback_archivado) || 0); });
   const ventasOrd = [...(DB.ventas || [])]
     .filter(v => v.estado_pago === 'confirmado')
     .sort((a, b) => String(a.fecha || '').localeCompare(String(b.fecha || '')));
@@ -7497,7 +7872,8 @@ function renderClientes() {
   // Precompute total purchases per client (needed for both filtering and display)
   const totalComprasPorCliente = {};
   clientes.forEach(c => {
-    totalComprasPorCliente[c.id] = DB.ventas.filter(v=>v.id_cliente===c.id&&v.estado_pago==='confirmado').reduce((a,v)=>a+v.total_pagado,0);
+    const activeTot = DB.ventas.filter(v=>v.id_cliente===c.id&&v.estado_pago==='confirmado').reduce((a,v)=>a+v.total_pagado,0);
+    totalComprasPorCliente[c.id] = (Number(c.compras_archivadas) || 0) + activeTot;
   });
   const comprasFiltro = document.getElementById('filter-cli-compras')?.value || '';
   if (comprasFiltro) {
