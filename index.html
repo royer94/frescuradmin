@@ -1725,19 +1725,38 @@ html, body {
 
 <!-- MODAL: GASTO -->
 <div class="modal-overlay" id="modal-gasto">
-  <div class="modal">
+  <div class="modal" style="max-width:640px">
     <div class="modal-header"><span class="modal-title" id="modal-gasto-title">Registrar Gasto</span><button class="modal-close" onclick="closeModal('modal-gasto')">✕</button></div>
     <div class="modal-body">
       <div class="form-row">
         <div class="form-group"><label>Fecha</label><input type="date" id="g-fecha"></div>
-        <div class="form-group"><label>Categoría</label><select id="g-categoria"><option>Marketing / Publicidad</option><option>Materia Prima / Insumos</option><option>Logística / Envíos</option><option>Comisiones Pasarela / Bancarias</option><option>Empaque y Materiales</option><option>Plataformas Digitales</option><option>Servicios Públicos</option><option>Contabilidad / Legal</option><option>Arriendo / Espacio</option><option>Comisiones de Venta</option><option>Mano de Obra</option><option>Otro</option></select></div>
+        <div class="form-group"><label>Categoría</label><select id="g-categoria" onchange="toggleGastoInsumosSection()"><option>Marketing / Publicidad</option><option>Materia Prima / Insumos</option><option>Logística / Envíos</option><option>Comisiones Pasarela / Bancarias</option><option>Empaque y Materiales</option><option>Plataformas Digitales</option><option>Servicios Públicos</option><option>Contabilidad / Legal</option><option>Arriendo / Espacio</option><option>Comisiones de Venta</option><option>Mano de Obra</option><option>Otro</option></select></div>
       </div>
       <div class="form-group"><label>Descripción *</label><input type="text" id="g-desc"></div>
       <div class="form-row">
-        <div class="form-group"><label>Monto (COP) *</label><input type="number" id="g-monto"></div>
+        <div class="form-group"><label>Monto (COP) *</label><input type="number" id="g-monto" oninput="updateGastoInsumosPreview()"></div>
         <div class="form-group"><label>Tipo</label><select id="g-tipo"><option>fijo</option><option>variable</option><option>eventual</option></select></div>
       </div>
       <div class="form-group"><label>Proveedor</label><input type="text" id="g-proveedor"></div>
+
+      <!-- BLOQUE OPCIONAL: SUMAR COMPRA AL INVENTARIO DE INSUMOS (SYNC CON FORMULAB) -->
+      <div id="g-insumos-wrap" style="display:none;margin-top:12px;padding:12px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface2, rgba(45,90,61,0.06))">
+        <label style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;cursor:pointer;margin-bottom:8px">
+          <input type="checkbox" id="g-sumar-insumos" checked onchange="toggleGastoInsumosRows()" style="width:auto">
+          <span>📦 Sumar compra al inventario de insumos (y sincronizar con FormuLab)</span>
+        </label>
+        <div id="g-insumos-body">
+          <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">
+            Elige uno o varios insumos existentes (o escribe un nombre nuevo). Al guardar se sumará el stock, se actualizará el costo unitario y quedará listo para FormuLab.
+          </div>
+          <datalist id="dl-gasto-insumos"></datalist>
+          <div id="g-insumos-rows" style="display:flex;flex-direction:column;gap:8px"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="addGastoInsumoRow()">+ Agregar otro insumo</button>
+            <span id="g-insumos-preview" style="font-size:11.5px;color:var(--muted)"></span>
+          </div>
+        </div>
+      </div>
     </div>
     <div class="modal-footer"><button class="btn btn-secondary" onclick="closeModal('modal-gasto')">Cancelar</button><button class="btn btn-primary" onclick="saveGasto()">Guardar</button></div>
   </div>
@@ -7345,7 +7364,20 @@ async function clonarGastosFijosMesAnterior() {
   renderGastos();
   showAdminToast(`✓ ${aClonar.length} gasto${aClonar.length === 1 ? '' : 's'} fijo${aClonar.length === 1 ? '' : 's'} clonado${aClonar.length === 1 ? '' : 's'} a ${targetYM} (${fmt(totalClonar)})`);
 }
-function deleteGasto(id){if(!confirm('¿Eliminar?'))return;const g=DB.gastos.find(x=>x.id===id);DB.gastos=DB.gastos.filter(x=>x.id!==id);if(g)syncGastoToFirestore(g,true).catch(()=>{});saveDB();renderGastos();}
+function deleteGasto(id){
+  if(!confirm('¿Eliminar este gasto?'))return;
+  const g=DB.gastos.find(x=>x.id===id);
+  if(g && Array.isArray(g.insumos_comprados) && g.insumos_comprados.length>0){
+    if(confirm('Este gasto sumó ' + g.insumos_comprados.length + ' insumo(s) al inventario.\n\n¿Deseas también REVERTIR (restar) ese stock del inventario de insumos y sincronizar con FormuLab?')){
+      const changed = revertGastoInsumosStock(g.insumos_comprados);
+      if(changed.length) pushInsumosToAPI(changed).catch(()=>{});
+      if(typeof renderInsumos==='function') renderInsumos();
+    }
+  }
+  DB.gastos=DB.gastos.filter(x=>x.id!==id);
+  if(g)syncGastoToFirestore(g,true).catch(()=>{});
+  saveDB();renderGastos();
+}
 
 // ══════════════════════════════════════════════════════════
 // FLUJO DE CAJA
@@ -9991,7 +10023,254 @@ function precioEnFecha(p, fechaStr){
 // MODALS — GASTO, CLIENTE, INVENTARIO, MUESTRA
 // ══════════════════════════════════════════════════════════
 let _gastoEditId=null;
-function openModalGasto(){_gastoEditId=null;document.getElementById('modal-gasto-title').textContent='Registrar Gasto';document.getElementById('g-fecha').value=today();['g-desc','g-monto','g-proveedor'].forEach(id=>document.getElementById(id).value='');openModal('modal-gasto');}
+const _GASTO_INSUMO_CATS = new Set(['Materia Prima / Insumos', 'Empaque y Materiales']);
+
+function _isGastoInsumoCat(cat){
+  return _GASTO_INSUMO_CATS.has(String(cat || '').trim());
+}
+
+function _normInsumoName(s){
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function _convertInsumoQty(qty, fromUnit, toUnit, density = 1){
+  const q = Number(qty) || 0;
+  const f = String(fromUnit || 'g').toLowerCase();
+  const t = String(toUnit || f).toLowerCase();
+  if(f === t) return q;
+  const d = Number(density) > 0 ? Number(density) : 1;
+  // Convertir a base gramos o ml o u
+  if(f === 'u' || t === 'u') return q;
+  let grams = q;
+  if(f === 'kg') grams = q * 1000;
+  else if(f === 'ml') grams = q * d;
+  else if(f === 'l') grams = q * 1000 * d;
+  // Convertir desde gramos a unidad destino
+  if(t === 'kg') return Math.round((grams / 1000) * 1000) / 1000;
+  if(t === 'ml') return Math.round((grams / d) * 1000) / 1000;
+  if(t === 'l') return Math.round((grams / (1000 * d)) * 1000) / 1000;
+  return Math.round(grams * 1000) / 1000;
+}
+
+function populateGastoInsumosDatalist(){
+  const dl = document.getElementById('dl-gasto-insumos');
+  if(!dl) return;
+  const list = Array.isArray(DB.insumos) ? DB.insumos : [];
+  dl.innerHTML = list.map(i => {
+    const name = i.commercial_name || i.name || i.sku || '';
+    const unit = i.cost_unit || 'g';
+    const stk = Number(i.stock) || 0;
+    return `<option value="${escapeHtml(name)}">${escapeHtml(i.sku || '')} · Stock: ${stk} ${escapeHtml(unit)}</option>`;
+  }).join('');
+}
+
+function toggleGastoInsumosSection(){
+  const cat = document.getElementById('g-categoria')?.value || '';
+  const wrap = document.getElementById('g-insumos-wrap');
+  if(!wrap) return;
+  const show = _isGastoInsumoCat(cat);
+  wrap.style.display = show ? 'block' : 'none';
+  if(show){
+    populateGastoInsumosDatalist();
+    const rowsEl = document.getElementById('g-insumos-rows');
+    if(rowsEl && rowsEl.children.length === 0){
+      const defaultUnit = cat === 'Empaque y Materiales' ? 'u' : 'g';
+      addGastoInsumoRow({ unidad: defaultUnit });
+    }
+    toggleGastoInsumosRows();
+  }
+}
+
+function toggleGastoInsumosRows(){
+  const chk = document.getElementById('g-sumar-insumos');
+  const body = document.getElementById('g-insumos-body');
+  if(body) body.style.display = (chk && chk.checked) ? 'block' : 'none';
+  updateGastoInsumosPreview();
+}
+
+function addGastoInsumoRow(prefill = {}){
+  const rowsEl = document.getElementById('g-insumos-rows');
+  if(!rowsEl) return;
+  const cat = document.getElementById('g-categoria')?.value || '';
+  const defUnit = prefill.unidad || (cat === 'Empaque y Materiales' ? 'u' : 'g');
+  const row = document.createElement('div');
+  row.className = 'g-ins-row';
+  row.style.cssText = 'display:grid;grid-template-columns:1.8fr 0.85fr 0.7fr 0.95fr auto;gap:6px;align-items:center';
+  row.innerHTML = `
+    <input type="text" class="g-ins-name" list="dl-gasto-insumos" placeholder="Insumo (existente o nuevo)" value="${escapeHtml(prefill.nombre || '')}" oninput="onGastoInsumoNameInput(this);updateGastoInsumosPreview()" style="font-size:12.5px;padding:6px 8px">
+    <input type="number" class="g-ins-qty" min="0" step="any" placeholder="Cantidad" value="${prefill.cantidad != null ? prefill.cantidad : ''}" oninput="updateGastoInsumosPreview()" style="font-size:12.5px;padding:6px 8px">
+    <select class="g-ins-unit" onchange="updateGastoInsumosPreview()" style="font-size:12.5px;padding:6px 6px">
+      <option value="g" ${defUnit==='g'?'selected':''}>g</option>
+      <option value="kg" ${defUnit==='kg'?'selected':''}>kg</option>
+      <option value="ml" ${defUnit==='ml'?'selected':''}>ml</option>
+      <option value="L" ${defUnit==='L'?'selected':''}>L</option>
+      <option value="u" ${defUnit==='u'?'selected':''}>u</option>
+    </select>
+    <input type="number" class="g-ins-sub" min="0" step="any" placeholder="Subtotal COP" value="${prefill.subtotal != null ? prefill.subtotal : ''}" oninput="updateGastoInsumosPreview()" style="font-size:12.5px;padding:6px 8px">
+    <button type="button" class="btn btn-secondary btn-sm" onclick="this.parentElement.remove();updateGastoInsumosPreview()" title="Quitar fila" style="padding:4px 8px">✕</button>
+  `;
+  rowsEl.appendChild(row);
+  updateGastoInsumosPreview();
+}
+
+function onGastoInsumoNameInput(inp){
+  const val = _normInsumoName(inp.value);
+  if(!val) return;
+  const match = (DB.insumos || []).find(i => _normInsumoName(i.commercial_name || i.name) === val || String(i.sku || '').toLowerCase() === val);
+  if(match && match.cost_unit){
+    const unitSel = inp.parentElement?.querySelector('.g-ins-unit');
+    if(unitSel && [...unitSel.options].some(o => o.value.toLowerCase() === String(match.cost_unit).toLowerCase())){
+      const opt = [...unitSel.options].find(o => o.value.toLowerCase() === String(match.cost_unit).toLowerCase());
+      if(opt) unitSel.value = opt.value;
+    }
+  }
+}
+
+function collectGastoInsumoRows(){
+  const rows = [...document.querySelectorAll('#g-insumos-rows .g-ins-row')];
+  const montoTotal = parseFloat(document.getElementById('g-monto')?.value) || 0;
+  const valid = [];
+  rows.forEach(r => {
+    const nombre = (r.querySelector('.g-ins-name')?.value || '').trim();
+    const cantidad = parseFloat(r.querySelector('.g-ins-qty')?.value) || 0;
+    const unidad = r.querySelector('.g-ins-unit')?.value || 'g';
+    const subRaw = r.querySelector('.g-ins-sub')?.value;
+    const subtotal = (subRaw !== '' && subRaw !== undefined) ? (parseFloat(subRaw) || 0) : null;
+    if(nombre && cantidad > 0){
+      valid.push({ nombre, cantidad, unidad, subtotal });
+    }
+  });
+  // Si hay una sola fila sin subtotal explícito, usar el monto total del gasto
+  if(valid.length === 1 && valid[0].subtotal === null && montoTotal > 0){
+    valid[0].subtotal = montoTotal;
+  }
+  return valid;
+}
+
+function updateGastoInsumosPreview(){
+  const prev = document.getElementById('g-insumos-preview');
+  if(!prev) return;
+  const chk = document.getElementById('g-sumar-insumos');
+  if(!chk || !chk.checked){ prev.textContent = ''; return; }
+  const items = collectGastoInsumoRows();
+  if(!items.length){ prev.textContent = 'Ingresa insumo y cantidad para sumar stock.'; return; }
+  const parts = items.map(it => {
+    const cu = (it.subtotal && it.cantidad > 0) ? ` (~$${Math.round(it.subtotal / it.cantidad).toLocaleString('es-CO')}/${it.unidad})` : '';
+    return `+${it.cantidad} ${it.unidad} ${it.nombre}${cu}`;
+  });
+  prev.textContent = parts.slice(0, 2).join(' · ') + (parts.length > 2 ? ` (+${parts.length - 2} más)` : '');
+}
+
+function revertGastoInsumosStock(prevItems){
+  if(!Array.isArray(prevItems) || !prevItems.length || !Array.isArray(DB.insumos)) return [];
+  const touched = [];
+  prevItems.forEach(it => {
+    const ins = DB.insumos.find(x => (it.sku && String(x.sku || '').toUpperCase() === String(it.sku).toUpperCase()) || _normInsumoName(x.commercial_name || x.name) === _normInsumoName(it.nombre));
+    if(ins){
+      const delta = Number(it.cantidad_en_unidad_insumo ?? it.cantidad) || 0;
+      ins.stock = Math.max(0, Math.round(((Number(ins.stock) || 0) - delta) * 1000) / 1000);
+      ins.updated_at = new Date().toISOString();
+      touched.push(ins);
+    }
+  });
+  return touched;
+}
+
+function applyGastoInsumosStock(items, categoria, proveedor){
+  if(!Array.isArray(DB.insumos)) DB.insumos = [];
+  const applied = [];
+  const changedInsumos = [];
+  const nowIso = new Date().toISOString();
+  const isEmp = categoria === 'Empaque y Materiales';
+
+  items.forEach(it => {
+    const normN = _normInsumoName(it.nombre);
+    let ins = DB.insumos.find(x => _normInsumoName(x.commercial_name || x.name) === normN || String(x.sku || '').toLowerCase() === normN);
+    if(!ins){
+      const cleanSkuName = String(it.nombre).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'ITEM';
+      const prefix = (isEmp || it.unidad === 'u') ? 'EMP' : 'MP';
+      const newSku = `${prefix}-ERP-${cleanSkuName}-${Date.now().toString(36).slice(-3).toUpperCase()}`;
+      ins = normalizeInsumoForERP({
+        sku: newSku,
+        code: newSku,
+        commercial_name: it.nombre,
+        phase_default: (isEmp || it.unidad === 'u') ? 'Empaque' : 'General',
+        category: (isEmp || it.unidad === 'u') ? 'Empaque' : 'General',
+        type: (isEmp || it.unidad === 'u') ? 'packaging' : 'raw_material',
+        cost_unit: it.unidad === 'kg' ? 'g' : (it.unidad === 'L' ? 'ml' : it.unidad),
+        stock: 0,
+        min_stock: 0,
+        last_unit_cost: 0,
+        suppliers: proveedor ? [proveedor] : []
+      });
+      DB.insumos.push(ins);
+    }
+
+    const targetUnit = ins.cost_unit || (it.unidad === 'kg' ? 'g' : (it.unidad === 'L' ? 'ml' : it.unidad));
+    const qtyInTarget = _convertInsumoQty(it.cantidad, it.unidad, targetUnit, ins.density_g_ml || 1);
+    ins.stock = Math.round(((Number(ins.stock) || 0) + qtyInTarget) * 1000) / 1000;
+
+    if(it.subtotal && it.subtotal > 0 && qtyInTarget > 0){
+      const unitCost = Math.round((it.subtotal / qtyInTarget) * 100) / 100;
+      ins.last_unit_cost = unitCost;
+      ins.unit_cost = unitCost;
+    }
+    if(proveedor && String(proveedor).trim()){
+      const sup = String(proveedor).trim();
+      if(!Array.isArray(ins.suppliers)) ins.suppliers = ins.suppliers ? [String(ins.suppliers)] : [];
+      if(!ins.suppliers.includes(sup)) ins.suppliers.unshift(sup);
+    }
+    ins.updated_at = nowIso;
+
+    applied.push({
+      sku: ins.sku,
+      nombre: ins.commercial_name || it.nombre,
+      cantidad: it.cantidad,
+      unidad: it.unidad,
+      cantidad_en_unidad_insumo: qtyInTarget,
+      unidad_insumo: targetUnit,
+      subtotal: it.subtotal || 0
+    });
+    changedInsumos.push(ins);
+  });
+
+  return { applied, changedInsumos };
+}
+
+async function pushInsumosToAPI(insumosSubset){
+  if(!Array.isArray(insumosSubset) || !insumosSubset.length) return false;
+  let url = '/api/insumos';
+  if(window.location.protocol === 'file:'){
+    url = 'https://frescuradmin.vercel.app/api/insumos.php';
+  }
+  const token = (typeof FN_WEB_PUBLISH_TOKEN !== 'undefined' ? FN_WEB_PUBLISH_TOKEN : 'FN-ERP-PUBLISH-2026');
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer ' + token,
+      'X-ERP-Token': token
+    },
+    body: JSON.stringify({
+      source: 'FrescuraAdmin_GastoCompra',
+      insumos: insumosSubset
+    })
+  });
+  return resp.ok;
+}
+
+function openModalGasto(){
+  _gastoEditId=null;
+  document.getElementById('modal-gasto-title').textContent='Registrar Gasto';
+  document.getElementById('g-fecha').value=today();
+  ['g-desc','g-monto','g-proveedor'].forEach(id=>document.getElementById(id).value='');
+  const rowsEl=document.getElementById('g-insumos-rows');
+  if(rowsEl) rowsEl.innerHTML='';
+  const chk=document.getElementById('g-sumar-insumos');
+  if(chk) chk.checked=true;
+  toggleGastoInsumosSection();
+  openModal('modal-gasto');
+}
 function editGasto(id){
   const g=DB.gastos.find(x=>x.id===id);if(!g)return;
   _gastoEditId=id;
@@ -10004,24 +10283,72 @@ function editGasto(id){
   document.getElementById('g-monto').value=g.monto||'';
   document.getElementById('g-tipo').value=g.tipo||'variable';
   document.getElementById('g-proveedor').value=g.proveedor||'';
+  const rowsEl=document.getElementById('g-insumos-rows');
+  if(rowsEl) rowsEl.innerHTML='';
+  const chk=document.getElementById('g-sumar-insumos');
+  const hasPrev = Array.isArray(g.insumos_comprados) && g.insumos_comprados.length > 0;
+  if(chk) chk.checked = hasPrev;
+  toggleGastoInsumosSection();
+  if(hasPrev){
+    if(rowsEl) rowsEl.innerHTML='';
+    g.insumos_comprados.forEach(it => addGastoInsumoRow(it));
+  }
+  toggleGastoInsumosRows();
   openModal('modal-gasto');
 }
 function saveGasto(){
   const desc=document.getElementById('g-desc').value.trim();const monto=parseFloat(document.getElementById('g-monto').value)||0;
   if(!desc||!monto){alert('Descripción y monto son obligatorios');return;}
-  const datos={fecha:document.getElementById('g-fecha').value,categoria:document.getElementById('g-categoria').value,descripcion:desc,monto,tipo:document.getElementById('g-tipo').value,proveedor:document.getElementById('g-proveedor').value};
+  const categoria=document.getElementById('g-categoria').value;
+  const proveedor=document.getElementById('g-proveedor').value;
+  const datos={fecha:document.getElementById('g-fecha').value,categoria,descripcion:desc,monto,tipo:document.getElementById('g-tipo').value,proveedor};
+
+  const wantInsumos = _isGastoInsumoCat(categoria) && Boolean(document.getElementById('g-sumar-insumos')?.checked);
+  const newRows = wantInsumos ? collectGastoInsumoRows() : [];
+  let changedToSync = [];
+
   if(_gastoEditId){
     const g=DB.gastos.find(x=>x.id===_gastoEditId);
     if(g){
+      if(Array.isArray(g.insumos_comprados) && g.insumos_comprados.length){
+        changedToSync.push(...revertGastoInsumosStock(g.insumos_comprados));
+      }
+      if(newRows.length){
+        const res = applyGastoInsumosStock(newRows, categoria, proveedor);
+        datos.insumos_comprados = res.applied;
+        changedToSync.push(...res.changedInsumos);
+      } else {
+        datos.insumos_comprados = [];
+      }
       Object.assign(g,datos);
       if(g.id_venta) g.editado_manual=true; // gasto automático ligado a una venta: protegerlo de la re-sincronización
       if(typeof syncGastoToFirestore==='function') syncGastoToFirestore(g,false).catch(()=>{});
     }
     _gastoEditId=null;
   } else {
-    DB.gastos.push({id:uid('G'),...datos});
+    if(newRows.length){
+      const res = applyGastoInsumosStock(newRows, categoria, proveedor);
+      datos.insumos_comprados = res.applied;
+      changedToSync.push(...res.changedInsumos);
+    }
+    const newG = {id:uid('G'),...datos};
+    DB.gastos.push(newG);
+    if(typeof syncGastoToFirestore==='function') syncGastoToFirestore(newG,false).catch(()=>{});
   }
+
   saveDB();closeModal('modal-gasto');renderGastos();
+  if(changedToSync.length){
+    // Deduplicar por SKU antes de publicar en /api/insumos
+    const uniq = Array.from(new Map(changedToSync.map(i => [String(i.sku || '').toUpperCase(), i])).values());
+    if(typeof renderInsumos==='function') renderInsumos();
+    pushInsumosToAPI(uniq).then(ok => {
+      if(typeof showAdminToast==='function'){
+        showAdminToast(ok
+          ? `✓ Gasto guardado · ${uniq.length} insumo(s) sumado(s) al stock y sincronizado(s) con FormuLab`
+          : `⚠️ Gasto y stock guardados localmente, pero no se pudo publicar en /api/insumos`, ok ? 4500 : 6000);
+      }
+    }).catch(() => {});
+  }
 }
 
 function openModalCliente(){
