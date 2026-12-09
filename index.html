@@ -3741,7 +3741,65 @@ function calcPvpSugerido(costo, margenDeseadoPct, incluirTarjeta = true) {
 const today = () => { const d = new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
 let _uidSeq = 0;
 const uid = p => `${p}-${Date.now().toString(36).toUpperCase()}-${(++_uidSeq).toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 4).toUpperCase()}`;
-const getProducto = id => DB.productos.find(p=>p.id===id);
+const getProducto = id => {
+  if (!id) return undefined;
+  let p = DB.productos.find(x => x.id === id);
+  if (p) return p;
+  p = DB.productos.find(x => x.web_id && x.web_id === id);
+  if (p) return p;
+  if (typeof resolverVinculoWebProducto === 'function') {
+    p = DB.productos.find(x => resolverVinculoWebProducto(x)?.web_id === id);
+    if (p) return p;
+  }
+  return undefined;
+};
+
+function getNombreProductoFallback(id, fallbackName = '') {
+  const p = getProducto(id);
+  if (p?.nombre) return p.nombre;
+  if (fallbackName) return fallbackName;
+  if (typeof WEB_CATALOG_SEED !== 'undefined' && WEB_CATALOG_SEED[id]?.name) {
+    return WEB_CATALOG_SEED[id].name;
+  }
+  if (typeof EXTRA_WEB_PACKS !== 'undefined') {
+    const ep = EXTRA_WEB_PACKS.find(x => x.id === id || x.web_id === id);
+    if (ep?.nombre) return ep.nombre;
+  }
+  return id || '';
+}
+
+function resolverProductoDesdeWebItem(it) {
+  if (!it) return undefined;
+  const webId = it.id || it.web_id || '';
+  const variantNorm = typeof _normProdStr === 'function' ? _normProdStr(it.variant || '') : String(it.variant || '').toLowerCase().trim();
+  const nameNorm = typeof _normProdStr === 'function' ? _normProdStr(it.name || it.nombre || '') : String(it.name || it.nombre || '').toLowerCase().trim();
+
+  // 1. Si el ítem web trae variante (ej. sabor FreshLips o presentación 30/50 mL), priorizar coincidencia exacta web_id + variante
+  if (webId && variantNorm && typeof resolverVinculoWebProducto === 'function') {
+    const byVar = DB.productos.find(p => {
+      const v = resolverVinculoWebProducto(p);
+      return v && v.web_id === webId && _normProdStr(v.variant) === variantNorm;
+    });
+    if (byVar) return byVar;
+  }
+  // 2. Resolución directa por id, web_id o vínculo web
+  if (webId) {
+    const byId = getProducto(webId);
+    if (byId) return byId;
+  }
+  // 3. Coincidencia por nombre normalizado (con o sin variante)
+  if (nameNorm && typeof _normProdStr === 'function') {
+    const byName = DB.productos.find(p => _normProdStr(p.nombre) === nameNorm);
+    if (byName) return byName;
+  }
+  // 4. Si existe en WEB_CATALOG_SEED, intentar empatar por el nombre del seed
+  if (webId && typeof WEB_CATALOG_SEED !== 'undefined' && WEB_CATALOG_SEED[webId]?.name && typeof _normProdStr === 'function') {
+    const seedNorm = _normProdStr(WEB_CATALOG_SEED[webId].name);
+    const bySeed = DB.productos.find(p => _normProdStr(p.nombre) === seedNorm);
+    if (bySeed) return bySeed;
+  }
+  return undefined;
+}
 const getCliente = id => DB.clientes.find(c=>c.id===id);
 const getVentaDetalle = vid => DB.detalle_ventas.filter(d=>d.id_venta===vid);
 // Venta "neta" para reportes: solo productos (sin transporte). Fallback a total_pagado si falta el campo.
@@ -4444,12 +4502,13 @@ function editVenta(id){
       const txt=lr.querySelector('.vi-prod-txt');
       const p=getProducto(d.id_producto);
       if(sel){
-        sel.value=d.id_producto;
+        sel.value=p ? p.id : d.id_producto;
         lr.querySelector('.vi-qty').value=d.cantidad;
         const precioHistorico = d.precio_unitario ?? p?.precio ?? 0;
         const fueConDescuento = p && d.precio_unitario && d.precio_unitario < p.precio;
         lr.querySelector('.vi-precio-frozen').value = precioHistorico; // congela el precio ya facturado
-        if(txt) txt.value = p ? `${p.nombre} (${fmt(precioHistorico)}${fueConDescuento?' 🏷️':''})` : (d.id_producto||'');
+        const labelNombre = p ? p.nombre : getNombreProductoFallback(d.id_producto, d.nombre_producto);
+        if(txt) txt.value = labelNombre ? `${labelNombre} (${fmt(precioHistorico)}${fueConDescuento?' 🏷️':''})` : (d.id_producto||'');
       }
     });
   } else { addVentaItem(); }
@@ -8281,8 +8340,8 @@ function renderRankingRentabilidad() {
     if (!agg[pid]) {
       const p = getProducto(pid);
       agg[pid] = {
-        id: pid,
-        nombre: p?.nombre || d.nombre_producto || pid,
+        id: p?.id || pid,
+        nombre: getNombreProductoFallback(pid, d.nombre_producto),
         categoria: p?.categoria || '',
         unidades: 0,
         ingresos: 0,
@@ -12263,8 +12322,9 @@ async function confirmarPedidoWeb(pedidoKey) {
 
   if (itemsRaw.length > 0) {
     itemsRaw.forEach(it => {
-      const prod = DB.productos.find(p => p.id === it.id || (p.nombre && it.name && p.nombre.trim().toLowerCase() === it.name.trim().toLowerCase()));
+      const prod = resolverProductoDesdeWebItem(it);
       const pid = prod ? prod.id : (it.id || 'PROD-WEB');
+      const nombreLinea = prod ? prod.nombre : (it.name || getNombreProductoFallback(it.id, '') || 'Producto Web');
       const qty = parseInt(it.qty) || 1;
       const precioUnit = parseFloat(it.unitPrice) || parseFloat(it.price) || 0;
       let costo = prod ? (prod.costo || 0) : 0;
@@ -12295,6 +12355,7 @@ async function confirmarPedidoWeb(pedidoKey) {
         id: uid('DET'),
         id_venta: ventaId,
         id_producto: pid,
+        nombre_producto: nombreLinea,
         cantidad: qty,
         precio_unitario: precioUnit,
         costo_unitario: costo,
