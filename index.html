@@ -4436,27 +4436,33 @@ function cycleEnvio(id) {
       .catch((e) => { console.error('[sync envio] FALLÓ:', e.message); alert('⚠️ El estado de envío se guardó en tu panel, pero NO se pudo sincronizar con el distribuidor. Error: ' + e.message); });
   }
 
-  // Notificaciones automáticas por WhatsApp
+  // Notificaciones automáticas por WhatsApp (modal con enlace <a> directo compatible con iPhone/PWA)
   if (next === 'enviado') {
-    setTimeout(() => {
-      const nom = getCliente(v.id_cliente)?.nombre || 'el cliente';
-      if (esEntregaPersonal(v)) {
+    const nom = getCliente(v.id_cliente)?.nombre || 'el cliente';
+    if (esEntregaPersonal(v)) {
+      setTimeout(() => {
         if (confirm(`🚚 Pedido ${v.id} marcado como ENVIADO (${v.transportadora}).\n\n¿Deseas generar e imprimir ahora la etiqueta de paquete y colilla de recibido?`)) {
           imprimirGuiaEntregaPersonal(id);
         }
-      } else {
-        if (confirm(`🚚 Pedido ${v.id} marcado como ENVIADO (${v.transportadora} #${v.numero_guia}).\n\n¿Deseas abrir WhatsApp ahora para enviar la guía y el enlace de rastreo a ${nom}?`)) {
-          enviarGuiaWhatsApp(id);
-        }
-      }
-    }, 150);
+      }, 150);
+    } else {
+      mostrarModalConfirmarWhatsApp({
+        titulo: `🚚 Pedido ${v.id} marcado como ENVIADO`,
+        mensaje: `Transportadora: <strong>${escapeHtml(v.transportadora || '')}</strong> · Guía <strong>#${escapeHtml(v.numero_guia || '')}</strong>.<br><br>¿Deseas abrir WhatsApp ahora para enviar la guía y el enlace de rastreo a <strong>${escapeHtml(nom)}</strong>?`,
+        url: getWhatsAppGuiaUrl(id),
+        texto: getWhatsAppGuiaTexto(id),
+        labelBtn: '📲 Abrir WhatsApp y enviar guía'
+      });
+    }
   } else if (next === 'entregado') {
-    setTimeout(() => {
-      const nom = getCliente(v.id_cliente)?.nombre || 'el cliente';
-      if (confirm(`✅ Pedido ${v.id} marcado como ENTREGADO.\n\n¿Deseas abrir WhatsApp para notificar a ${nom} que la transportadora lo reportó como entregado y solicitar amablemente su confirmación de recepción?`)) {
-        enviarEntregaWhatsApp(id);
-      }
-    }, 150);
+    const nom = getCliente(v.id_cliente)?.nombre || 'el cliente';
+    mostrarModalConfirmarWhatsApp({
+      titulo: `✅ Pedido ${v.id} marcado como ENTREGADO`,
+      mensaje: `¿Deseas abrir WhatsApp para notificar a <strong>${escapeHtml(nom)}</strong> que la transportadora reportó el pedido como entregado y confirmar su recepción?`,
+      url: getWhatsAppEntregaUrl(id),
+      texto: getWhatsAppEntregaTexto(id),
+      labelBtn: '📲 Abrir WhatsApp y confirmar entrega'
+    });
   }
 }
 
@@ -4669,19 +4675,23 @@ function updateVenta(id){
   renderPage(ap);
 
   if (prevEstadoEnvio !== 'enviado' && v.estado_envio === 'enviado' && v.numero_guia) {
-    setTimeout(() => {
-      const nom = getCliente(v.id_cliente)?.nombre || 'el cliente';
-      if (confirm(`🚚 Venta ${id} guardada como ENVIADA (${v.transportadora} #${v.numero_guia}).\n\n¿Deseas abrir WhatsApp para enviar la guía y el enlace de rastreo a ${nom}?`)) {
-        enviarGuiaWhatsApp(id);
-      }
-    }, 250);
+    const nom = getCliente(v.id_cliente)?.nombre || 'el cliente';
+    mostrarModalConfirmarWhatsApp({
+      titulo: `🚚 Venta ${id} guardada como ENVIADA`,
+      mensaje: `Transportadora: <strong>${escapeHtml(v.transportadora || '')}</strong> · Guía <strong>#${escapeHtml(v.numero_guia || '')}</strong>.<br><br>¿Deseas abrir WhatsApp para enviar la guía y el enlace de rastreo a <strong>${escapeHtml(nom)}</strong>?`,
+      url: getWhatsAppGuiaUrl(id),
+      texto: getWhatsAppGuiaTexto(id),
+      labelBtn: '📲 Abrir WhatsApp y enviar guía'
+    });
   } else if (prevEstadoEnvio !== 'entregado' && v.estado_envio === 'entregado') {
-    setTimeout(() => {
-      const nom = getCliente(v.id_cliente)?.nombre || 'el cliente';
-      if (confirm(`✅ Venta ${id} marcada como ENTREGADA.\n\n¿Deseas abrir WhatsApp para notificar a ${nom} que la transportadora lo reportó como entregado y solicitar amablemente su confirmación de recepción?`)) {
-        enviarEntregaWhatsApp(id);
-      }
-    }, 250);
+    const nom = getCliente(v.id_cliente)?.nombre || 'el cliente';
+    mostrarModalConfirmarWhatsApp({
+      titulo: `✅ Venta ${id} marcada como ENTREGADA`,
+      mensaje: `¿Deseas abrir WhatsApp para notificar a <strong>${escapeHtml(nom)}</strong> que la transportadora reportó el pedido como entregado y confirmar su recepción?`,
+      url: getWhatsAppEntregaUrl(id),
+      texto: getWhatsAppEntregaTexto(id),
+      labelBtn: '📲 Abrir WhatsApp y confirmar entrega'
+    });
   }
 }
 
@@ -4778,9 +4788,71 @@ function getWhatsAppComprobanteUrl(id) {
     : `https://api.whatsapp.com/send?text=${encodeURIComponent(texto)}`;
 }
 
+function abrirWhatsAppUrl(url) {
+  if (!url) return;
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (isIOS) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    return;
+  }
+  const win = window.open(url, '_blank', 'noopener');
+  if (!win || win.closed || typeof win.closed === 'undefined') {
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+}
+
+function mostrarModalConfirmarWhatsApp({ titulo, mensaje, url, texto, labelBtn = '📲 Abrir WhatsApp' }) {
+  if (!url) return;
+  document.getElementById('modal-wa-confirm-overlay')?.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'modal-wa-confirm-overlay';
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(20,18,15,.55);z-index:10050;display:flex;align-items:center;justify-content:center;padding:16px';
+  overlay.innerHTML = `
+    <div style="background:var(--surface);color:var(--ink);border:1px solid var(--border);border-radius:10px;max-width:420px;width:100%;padding:20px;box-shadow:0 12px 32px rgba(0,0,0,.28)">
+      <div style="font-weight:600;font-size:15px;margin-bottom:10px">${titulo}</div>
+      <div style="font-size:13px;color:var(--ink2);line-height:1.5;margin-bottom:16px">${mensaje}</div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <a id="btn-wa-direct-link" href="${url}" target="_blank" rel="noopener noreferrer"
+           style="display:flex;align-items:center;justify-content:center;gap:6px;background:#25D366;color:#fff;text-decoration:none;font-weight:600;font-size:13.5px;padding:11px 14px;border-radius:6px;text-align:center">
+          ${labelBtn}
+        </a>
+        <div style="display:flex;gap:8px">
+          <button type="button" id="btn-wa-copy-msg" class="btn btn-secondary btn-sm" style="flex:1">📋 Copiar mensaje</button>
+          <button type="button" id="btn-wa-close-modal" class="btn btn-secondary btn-sm" style="flex:1">Ahora no</button>
+        </div>
+      </div>
+    </div>`;
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+  document.body.appendChild(overlay);
+  overlay.querySelector('#btn-wa-direct-link')?.addEventListener('click', () => {
+    setTimeout(() => overlay.remove(), 300);
+  });
+  overlay.querySelector('#btn-wa-copy-msg')?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(texto || '');
+      showAdminToast('✓ Mensaje copiado al portapapeles');
+    } catch (e) {
+      showAdminToast('⚠️ No se pudo copiar automáticamente');
+    }
+  });
+  overlay.querySelector('#btn-wa-close-modal')?.addEventListener('click', () => overlay.remove());
+}
+
 function enviarComprobanteWhatsApp(id) {
   const url = getWhatsAppComprobanteUrl(id);
-  if (url) window.open(url, '_blank');
+  if (url) abrirWhatsAppUrl(url);
 }
 
 
@@ -4841,7 +4913,7 @@ function getWhatsAppGuiaUrl(id) {
 
 function enviarGuiaWhatsApp(id) {
   const url = getWhatsAppGuiaUrl(id);
-  if (url) window.open(url, '_blank');
+  if (url) abrirWhatsAppUrl(url);
 }
 
 function getWhatsAppEntregaTexto(id) {
@@ -4874,7 +4946,7 @@ function getWhatsAppEntregaUrl(id) {
 
 function enviarEntregaWhatsApp(id) {
   const url = getWhatsAppEntregaUrl(id);
-  if (url) window.open(url, '_blank');
+  if (url) abrirWhatsAppUrl(url);
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -5552,7 +5624,7 @@ function contactarReposicionWhatsApp(clienteId) {
     : `https://api.whatsapp.com/send?text=${encodeURIComponent(texto)}`;
 
   marcarClienteContactadoReposicion(clienteId);
-  window.open(url, '_blank');
+  abrirWhatsAppUrl(url);
 }
 
 function marcarClienteContactadoReposicion(clienteId) {
