@@ -1502,6 +1502,29 @@ html, body {
         <label style="margin:0;cursor:pointer" for="p-tiene-descuento">Este producto tiene descuento preestablecido (excluir del cashback)</label>
       </div>
 
+      <!-- KIT / PACK DE PRODUCTOS E INSUMOS (DESCUENTA COMPONENTES AL VENDER) -->
+      <div style="border:1.5px solid rgba(90,122,92,0.45);background:rgba(90,122,92,0.04);border-radius:var(--r);padding:12px 14px;margin-bottom:16px">
+        <label for="p-es-kit" style="display:flex;align-items:center;gap:9px;margin:0;cursor:pointer;font-size:13px;font-weight:700;color:var(--sage)">
+          <input type="checkbox" id="p-es-kit" style="width:16px;height:16px;margin:0;accent-color:var(--sage);cursor:pointer" onchange="toggleProductoKitSection()">
+          <span>📦 Este producto es un Kit / Pack (descuenta automáticamente el stock de sus componentes al vender)</span>
+        </label>
+        <div id="p-kit-builder" style="display:none;margin-top:12px;border-top:1px dashed var(--border);padding-top:10px">
+          <div style="font-size:11.5px;color:var(--ink2);margin-bottom:8px;line-height:1.45">
+            Define los <strong>productos terminados / accesorios</strong> que van dentro de este Kit. Su stock disponible y costo PEPS se calcularán automáticamente según sus componentes, y cada venta/pedido descontará sus ítems internos.
+          </div>
+          <div style="font-weight:600;font-size:12px;margin-bottom:6px;color:var(--ink)">1. Productos del Kit (Inventario de Productos):</div>
+          <div id="p-kit-comp-rows" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px"></div>
+          <button type="button" class="btn btn-xs btn-secondary" onclick="addProductoKitCompRow()">+ Agregar producto al Kit</button>
+
+          <div style="font-weight:600;font-size:12px;margin:12px 0 6px;color:var(--ink)">2. Empaques / Cajas extra desde Insumos FormuLab (opcional):</div>
+          <datalist id="dl-p-kit-insumos"></datalist>
+          <div id="p-kit-ins-rows" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px"></div>
+          <button type="button" class="btn btn-xs btn-secondary" onclick="addProductoKitInsumoRow()">+ Agregar caja / insumo del Kit</button>
+
+          <div id="p-kit-summary" style="margin-top:10px;padding:8px 10px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);font-size:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"></div>
+        </div>
+      </div>
+
       <!-- SIMULADOR DE PRECIOS, MÁRGENES Y COMISIÓN PASARELA (WOMPI / NEQUI NEGOCIOS) -->
       <div style="border:1.5px solid #c8d6e5;background:linear-gradient(180deg, rgba(58,90,122,0.06) 0%, rgba(58,90,122,0.02) 100%);border-radius:var(--r);padding:13px 14px;margin-bottom:16px">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px">
@@ -2740,6 +2763,7 @@ function _applyDB(data) {
   });
   DB = data;
   if (typeof initFifoLotesAll === 'function') initFifoLotesAll(DB);
+  if (typeof syncAllKitDerivedStocks === 'function') syncAllKitDerivedStocks();
   recalcCashbackHistorico();
   setTimeout(actualizarBadgeReposicion, 300);
 }
@@ -3624,6 +3648,7 @@ function downloadCSV(filename, headers, rows) {
 }
 
 async function saveDB() {
+  if (typeof syncAllKitDerivedStocks === 'function') syncAllKitDerivedStocks();
   _isSavingDB = true;
   DB._updated = Date.now();
   _lastCloudSync = DB._updated;
@@ -4530,24 +4555,20 @@ function updateVenta(id){
   const prevDetails = getVentaDetalle(id);
   const nuevoOrigen = document.querySelector('input[name="v-origen-stock"]:checked')?.value || 'principal';
 
-  // Snapshot atómico de productos afectados (permite rollback exacto PEPS si falla validación)
-  const snapMap = new Map();
-  const snapshotProd = (p) => {
-    if (!p || snapMap.has(p.id)) return;
-    ensureFifoLotesProducto(p);
-    snapMap.set(p.id, {
-      stock: p.stock,
-      stock_cali: p.stock_cali || 0,
-      costo: p.costo,
-      lotes_costo: JSON.parse(JSON.stringify(p.lotes_costo || [])),
-      lotes_costo_cali: JSON.parse(JSON.stringify(p.lotes_costo_cali || []))
-    });
-  };
-  prevDetails.forEach(d => snapshotProd(getProducto(d.id_producto)));
+  // Snapshot atómico de productos (y componentes de Kits) afectados
+  const snapPids = [];
+  prevDetails.forEach(d => {
+    if (d.id_producto) snapPids.push(d.id_producto);
+    if (d.kit_consumo && Array.isArray(d.kit_consumo.componentes)) {
+      d.kit_consumo.componentes.forEach(c => { if (c.id_producto) snapPids.push(c.id_producto); });
+    }
+  });
   document.querySelectorAll('#venta-items .form-row').forEach(row => {
     const pid = row.querySelector('.vi-prod')?.value;
-    if (pid) snapshotProd(getProducto(pid));
+    if (pid) snapPids.push(pid);
   });
+  const snapMap = snapshotProductsBeforeSale(snapPids);
+  const insSnap = JSON.parse(JSON.stringify(DB.insumos || []));
 
   const revertTempStock = () => {
     snapMap.forEach((snap, pid) => {
@@ -4560,39 +4581,46 @@ function updateVenta(id){
         p.lotes_costo_cali = snap.lotes_costo_cali;
       }
     });
+    DB.insumos = insSnap;
+    syncAllKitDerivedStocks();
   };
 
-  // Restaurar temporalmente los lotes PEPS anteriores de esta venta
-  prevDetails.forEach(d=>{
-    const p=getProducto(d.id_producto);
-    if(p){
-      restoreFifoLotesProducto(p, d.lotes_consumidos, d.cantidad, d.costo_unitario, prevOrigen, v.fecha, d.cantidad);
-    }
+  // Restaurar temporalmente los lotes PEPS anteriores (incluyendo componentes de Kits)
+  prevDetails.forEach(d => {
+    restoreKitOrProducto(d, getProducto(d.id_producto), d.cantidad, prevOrigen, v.fecha, { skipInsumoPush: true });
   });
 
-  const items=[];let totalBruto=0,costoProd=0,valid=true;
+  const rawRows = []; let valid = true;
   const fechaVenta=document.getElementById('v-fecha').value||v.fecha;
   document.querySelectorAll('#venta-items .form-row').forEach(row=>{
     if(!valid)return;
     const prod=row.querySelector('.vi-prod');const qty=parseInt(row.querySelector('.vi-qty')?.value)||0;
     if(!prod?.value||qty<=0){valid=false;return;}
     const p=getProducto(prod.value);if(!p)return;
-    const disp = nuevoOrigen === 'cali' ? (p.stock_cali || 0) : p.stock;
-    if(disp<qty){
-      alert(`Stock insuficiente en ${nuevoOrigen==='cali'?'📍 Stock Cali':'Bodega Principal'}: ${p.nombre} (${disp} disponibles)`);
-      valid=false;return;
-    }
-    const fifoRes = consumeFifoLotesProducto(p, qty, nuevoOrigen);
     const frozen=row.querySelector('.vi-precio-frozen')?.value;
     const precio=(frozen!==''&&frozen!=null)?parseFloat(frozen):precioEnFecha(p, fechaVenta);
-    totalBruto+=precio*qty;costoProd+=fifoRes.costoTotal;
-    items.push({id:uid('DET'),id_venta:id,id_producto:p.id,cantidad:qty,precio_unitario:precio,costo_unitario:fifoRes.costoUnitarioPromedio,lotes_consumidos:fifoRes.desglose,subtotal:precio*qty});
+    rawRows.push({ p, qty, precio });
   });
-  if(!valid||items.length===0){
+  if(!valid||rawRows.length===0){
     revertTempStock();
     if(valid)alert('Agrega al menos un producto');
     return;
   }
+
+  const stockCheck = expandKitStockRequirements(rawRows, nuevoOrigen);
+  if (!stockCheck.ok) {
+    revertTempStock();
+    alert(stockCheck.message);
+    return;
+  }
+
+  const items=[];let totalBruto=0,costoProd=0;
+  rawRows.forEach(({ p, qty, precio }) => {
+    const res = consumeKitOrProducto(p, qty, nuevoOrigen, { skipInsumoPush: true });
+    res.touchedProds.forEach(tp => snapMap.set(tp.id, snapMap.get(tp.id) || {}));
+    totalBruto+=precio*qty;costoProd+=res.costoTotal;
+    items.push({id:uid('DET'),id_venta:id,id_producto:p.id,cantidad:qty,precio_unitario:precio,costo_unitario:res.costoUnitarioPromedio,lotes_consumidos:res.desglose,kit_consumo:res.kit_consumo||undefined,subtotal:precio*qty});
+  });
 
   DB.detalle_ventas=DB.detalle_ventas.filter(d=>d.id_venta!==id);
   if(v.id_cliente){
@@ -4657,13 +4685,22 @@ function updateVenta(id){
   items.forEach(d=>{
     const p=getProducto(d.id_producto);
     if(p){
-      DB.movimientos.push({id:uid('MOV'),fecha:v.fecha,id_producto:p.id,tipo:nuevoOrigen==='cali'?'venta_cali':'venta',cantidad:-d.cantidad,costo_unitario:d.costo_unitario,lotes_consumidos:d.lotes_consumidos,referencia:id,nota:'Venta '+id+(nuevoOrigen==='cali'?' (📍 Stock Cali · editada)':' (editada)')});
+      recordMovementsForDetail(d, {
+        fecha: v.fecha,
+        tipo: nuevoOrigen==='cali'?'venta_cali':'venta',
+        referencia: id,
+        nota: 'Venta '+id+(nuevoOrigen==='cali'?' (📍 Stock Cali · editada)':' (editada)'),
+        kitProd: p
+      });
     }
   });
   DB.detalle_ventas.push(...items);
   sincronizarGastoTransporte(v);
   sincronizarGastoPasarela(v);
   saveDB();
+  if (typeof pushInsumosToAPI === 'function' && JSON.stringify(insSnap) !== JSON.stringify(DB.insumos || [])) {
+    pushInsumosToAPI(DB.insumos || []).catch(()=>{});
+  }
   syncVentaToFirestore(v, items).catch(e=>console.warn('[syncVenta edit]',e.message));
   snapMap.forEach((_, pid) => { const p = getProducto(pid); if (p) syncProductoToFirestore(p).catch(()=>{}); });
   closeModal('modal-venta');
@@ -4713,15 +4750,17 @@ function deleteVenta(id) {
       }
     }
     const orig = v.origen_stock === 'cali' ? 'cali' : 'principal';
+    const touchedSet = new Set();
     getVentaDetalle(id).forEach(d=>{
       const p=getProducto(d.id_producto);
-      if(p){
-        restoreFifoLotesProducto(p, d.lotes_consumidos, d.cantidad, d.costo_unitario, orig, v.fecha, d.cantidad);
-        syncProductoToFirestore(p).catch(()=>{});
-      }
+      const r = restoreKitOrProducto(d, p, d.cantidad, orig, v.fecha);
+      if (p) touchedSet.add(p);
+      r.touchedProds.forEach(tp => touchedSet.add(tp));
     });
+    touchedSet.forEach(tp => syncProductoToFirestore(tp).catch(()=>{}));
     DB.detalle_ventas=DB.detalle_ventas.filter(d=>d.id_venta!==id);
-    DB.movimientos=DB.movimientos.filter(m=>m.referencia!==id||(m.tipo!=='venta'&&m.tipo!=='venta_cali')); // limpia también el historial de movimientos
+    const refsToClean = new Set([id, v.num, v.pedido_web_ref].filter(Boolean));
+    DB.movimientos=DB.movimientos.filter(m=>!refsToClean.has(m.referencia)||(m.tipo!=='venta'&&m.tipo!=='venta_cali')); // limpia también el historial de movimientos
     DB.ventas=DB.ventas.filter(x=>x.id!==id);
     const gastosLigados = (DB.gastos||[]).filter(g=>g.id_venta===id&&(g.categoria===CAT_GASTO_LOGISTICA||g.categoria===CAT_GASTO_PASARELA));
     gastosLigados.forEach(g=>{if(typeof syncGastoToFirestore==='function')syncGastoToFirestore(g,true).catch(()=>{});});
@@ -6740,6 +6779,11 @@ function _reconcileLotesWithStock(p, origen = 'principal') {
 
 function initFifoLotesProducto(p, movimientosList = null) {
   if (!p) return;
+  if (typeof isProductoKit === 'function' && isProductoKit(p)) {
+    p.lotes_costo = [];
+    p.lotes_costo_cali = [];
+    return;
+  }
   const movsSource = Array.isArray(movimientosList) ? movimientosList : (DB?.movimientos || []);
 
   if (!Array.isArray(p.lotes_costo)) {
@@ -6824,6 +6868,7 @@ function initFifoLotesAll(dbObj = null) {
 
 function ensureFifoLotesProducto(p, movimientosList = null) {
   if (!p) return;
+  if (typeof isProductoKit === 'function' && isProductoKit(p)) return;
   if (!Array.isArray(p.lotes_costo) || !Array.isArray(p.lotes_costo_cali)) {
     initFifoLotesProducto(p, movimientosList);
     return;
@@ -6847,12 +6892,17 @@ function getFifoActiveLotes(p, origen = 'principal') {
 
 function getFifoNextCost(p, origen = 'principal') {
   if (!p) return 0;
+  if (typeof isProductoKit === 'function' && isProductoKit(p)) {
+    return typeof getKitComputedCost === 'function' ? getKitComputedCost(p, origen) : (Number(p.costo) || 0);
+  }
   const activos = getFifoActiveLotes(p, origen);
   return activos.length > 0 ? (Number(activos[0].costo) || 0) : (Number(p.costo) || 0);
 }
 
 function getFifoTotalValue(p, origen = 'principal') {
   if (!p) return 0;
+  // Un Kit/Pack no duplica valor en bodega porque sus unidades viven en sus componentes individuales
+  if (typeof isProductoKit === 'function' && isProductoKit(p)) return 0;
   ensureFifoLotesProducto(p);
   if (origen === 'all') {
     return getFifoTotalValue(p, 'principal') + getFifoTotalValue(p, 'cali');
@@ -6864,6 +6914,10 @@ function getFifoTotalValue(p, origen = 'principal') {
 function previewFifoConsumo(p, qty, origen = 'principal', skipUnits = 0) {
   const q = Math.max(0, parseInt(qty, 10) || 0);
   if (!p || q <= 0) return { costoTotal: 0, costoUnitarioPromedio: Number(p?.costo) || 0, desglose: [] };
+  if (typeof isProductoKit === 'function' && isProductoKit(p)) {
+    const unitC = typeof getKitComputedCost === 'function' ? getKitComputedCost(p, origen) : (Number(p.costo) || 0);
+    return { costoTotal: unitC * q, costoUnitarioPromedio: unitC, desglose: [] };
+  }
   const activos = getFifoActiveLotes(p, origen);
   let skip = Math.max(0, parseInt(skipUnits, 10) || 0);
   let need = q;
@@ -7064,10 +7118,322 @@ function transferFifoLotesProducto(p, qty, fromOrigen = 'principal', toOrigen = 
   return res;
 }
 
+// ══════════════════════════════════════════════════════════
+// KITS / PACKS: STOCK DERIVADO Y DESCUENTO DE COMPONENTES
+// ══════════════════════════════════════════════════════════
+function isProductoKit(p) {
+  return Boolean(p && p.es_kit && Array.isArray(p.kit_componentes) && p.kit_componentes.length > 0);
+}
+
+function getEffectiveStockProducto(p, origen = 'principal', visited = null) {
+  if (!p) return 0;
+  if (!isProductoKit(p)) {
+    return origen === 'cali' ? (parseInt(p.stock_cali, 10) || 0) : (parseInt(p.stock, 10) || 0);
+  }
+  const seen = visited || new Set();
+  if (seen.has(p.id)) return 0;
+  seen.add(p.id);
+  let minAvail = Infinity;
+  for (const c of p.kit_componentes) {
+    const reqQty = Math.max(1, parseInt(c?.cantidad, 10) || 1);
+    const cp = getProducto(c?.id_producto);
+    if (!cp || cp.id === p.id) return 0;
+    const avail = getEffectiveStockProducto(cp, origen, new Set(seen));
+    minAvail = Math.min(minAvail, Math.floor(avail / reqQty));
+  }
+  return minAvail === Infinity ? 0 : Math.max(0, minAvail);
+}
+
+function findInsumoForKitItem(ki) {
+  if (!ki || !Array.isArray(DB?.insumos)) return null;
+  const skuUp = String(ki.sku || '').trim().toUpperCase();
+  if (skuUp) {
+    const bySku = DB.insumos.find(x => String(x.sku || x.code || '').trim().toUpperCase() === skuUp);
+    if (bySku) return bySku;
+  }
+  const nNorm = typeof _normInsumoName === 'function' ? _normInsumoName(ki.nombre) : String(ki.nombre || '').trim().toLowerCase();
+  if (nNorm) {
+    return DB.insumos.find(x => (typeof _normInsumoName === 'function' ? _normInsumoName(x.commercial_name || x.name) : String(x.commercial_name || x.name || '').trim().toLowerCase()) === nNorm) || null;
+  }
+  return null;
+}
+
+function getKitComputedCost(p, origen = 'principal', visited = null) {
+  if (!p) return 0;
+  if (!isProductoKit(p)) return getFifoNextCost(p, origen);
+  const seen = visited || new Set();
+  if (seen.has(p.id)) return 0;
+  seen.add(p.id);
+  let total = 0;
+  for (const c of p.kit_componentes) {
+    const reqQty = Math.max(1, parseInt(c?.cantidad, 10) || 1);
+    const cp = getProducto(c?.id_producto);
+    if (!cp || cp.id === p.id) continue;
+    total += getKitComputedCost(cp, origen, new Set(seen)) * reqQty;
+  }
+  if (Array.isArray(p.kit_insumos)) {
+    for (const ki of p.kit_insumos) {
+      const q = parseFloat(ki?.cantidad) || 0;
+      if (q <= 0) continue;
+      const ins = findInsumoForKitItem(ki);
+      if (ins) {
+        const unitCost = Number(ins.last_unit_cost || ins.unit_cost || 0);
+        const qtyInInsUnit = (typeof _convertInsumoQty === 'function')
+          ? _convertInsumoQty(q, ki.unidad || ins.cost_unit || 'u', ins.cost_unit || 'u', ins.density_g_ml || 1)
+          : q;
+        total += unitCost * qtyInInsUnit;
+      }
+    }
+  }
+  return Math.round(total);
+}
+
+function syncAllKitDerivedStocks() {
+  if (!Array.isArray(DB?.productos)) return;
+  for (const p of DB.productos) {
+    if (!isProductoKit(p)) continue;
+    p.stock = getEffectiveStockProducto(p, 'principal');
+    p.stock_cali = getEffectiveStockProducto(p, 'cali');
+    const cCost = getKitComputedCost(p, 'principal');
+    if (cCost > 0) p.costo = cCost;
+    p.lotes_costo = [];
+    p.lotes_costo_cali = [];
+  }
+}
+
+function expandKitStockRequirements(rows, origen = 'principal') {
+  const reqMap = new Map();
+  const addReq = (prod, q, viaKitName = null, visited = new Set()) => {
+    if (!prod || q <= 0 || visited.has(prod.id)) return;
+    if (isProductoKit(prod)) {
+      const nextVisited = new Set(visited);
+      nextVisited.add(prod.id);
+      for (const c of prod.kit_componentes) {
+        const cp = getProducto(c.id_producto);
+        const cq = q * Math.max(1, parseInt(c.cantidad, 10) || 1);
+        addReq(cp, cq, prod.nombre, nextVisited);
+      }
+    } else {
+      const cur = reqMap.get(prod.id) || { p: prod, needed: 0, sources: new Set() };
+      cur.needed += q;
+      if (viaKitName) cur.sources.add(viaKitName);
+      reqMap.set(prod.id, cur);
+    }
+  };
+  (rows || []).forEach(r => addReq(r.p, r.qty));
+  for (const entry of reqMap.values()) {
+    const disp = origen === 'cali' ? (parseInt(entry.p.stock_cali, 10) || 0) : (parseInt(entry.p.stock, 10) || 0);
+    if (disp < entry.needed) {
+      const via = entry.sources.size ? ` (necesario para: ${[...entry.sources].join(', ')})` : '';
+      return {
+        ok: false,
+        message: `Stock insuficiente en ${origen === 'cali' ? '📍 Stock Cali' : 'Bodega Principal'}: ${entry.p.nombre}${via} — tienes ${disp} disp. y se requieren ${entry.needed}.`
+      };
+    }
+  }
+  return { ok: true, reqMap };
+}
+
+function snapshotProductsBeforeSale(pidsOrRows) {
+  const snapMap = new Map();
+  const addSnap = (prod, visited = new Set()) => {
+    if (!prod || snapMap.has(prod.id) || visited.has(prod.id)) return;
+    visited.add(prod.id);
+    if (!isProductoKit(prod)) ensureFifoLotesProducto(prod);
+    snapMap.set(prod.id, {
+      stock: prod.stock,
+      stock_cali: prod.stock_cali || 0,
+      costo: prod.costo,
+      lotes_costo: JSON.parse(JSON.stringify(prod.lotes_costo || [])),
+      lotes_costo_cali: JSON.parse(JSON.stringify(prod.lotes_costo_cali || []))
+    });
+    if (isProductoKit(prod)) {
+      prod.kit_componentes.forEach(c => addSnap(getProducto(c.id_producto), new Set(visited)));
+    }
+  };
+  (pidsOrRows || []).forEach(item => {
+    const p = item?.id ? item : getProducto(item);
+    addSnap(p);
+  });
+  return snapMap;
+}
+
+function consumeKitOrProducto(p, qty, origen = 'principal', opts = {}) {
+  const q = Math.max(0, parseInt(qty, 10) || 0);
+  if (!p || q <= 0) return { costoTotal: 0, costoUnitarioPromedio: Number(p?.costo) || 0, desglose: [], kit_consumo: null, touchedProds: [], touchedInsumos: [] };
+
+  if (!isProductoKit(p)) {
+    const fifoRes = consumeFifoLotesProducto(p, q, origen);
+    return { ...fifoRes, kit_consumo: null, touchedProds: [p], touchedInsumos: [] };
+  }
+
+  let costoTotal = 0;
+  const compLogs = [];
+  const insLogs = [];
+  const touchedProds = [];
+  const touchedInsumos = [];
+
+  const expandConsume = (kitProd, multQty, visited = new Set()) => {
+    if (visited.has(kitProd.id)) return;
+    visited.add(kitProd.id);
+    for (const c of kitProd.kit_componentes) {
+      const cp = getProducto(c.id_producto);
+      const compUnitQty = Math.max(1, parseInt(c.cantidad, 10) || 1);
+      const totalNeed = multQty * compUnitQty;
+      if (!cp) continue;
+      if (isProductoKit(cp)) {
+        expandConsume(cp, totalNeed, new Set(visited));
+      } else {
+        const res = consumeFifoLotesProducto(cp, totalNeed, origen);
+        costoTotal += res.costoTotal;
+        touchedProds.push(cp);
+        compLogs.push({
+          id_producto: cp.id,
+          nombre: cp.nombre,
+          cantidad_por_kit: compUnitQty,
+          cantidad_total: totalNeed,
+          costo_unitario: res.costoUnitarioPromedio,
+          lotes_consumidos: res.desglose
+        });
+      }
+    }
+    if (Array.isArray(kitProd.kit_insumos)) {
+      for (const ki of kitProd.kit_insumos) {
+        const kiQty = parseFloat(ki?.cantidad) || 0;
+        if (kiQty <= 0) continue;
+        const ins = findInsumoForKitItem(ki);
+        if (ins) {
+          const totalUsed = Math.round((kiQty * multQty) * 1000) / 1000;
+          const targetU = ins.cost_unit || 'u';
+          const qtyInInsU = (typeof _convertInsumoQty === 'function')
+            ? _convertInsumoQty(totalUsed, ki.unidad || targetU, targetU, ins.density_g_ml || 1)
+            : totalUsed;
+          ins.stock = Math.max(0, Math.round(((Number(ins.stock) || 0) - qtyInInsU) * 1000) / 1000);
+          ins.updated_at = new Date().toISOString();
+          costoTotal += Number(ins.last_unit_cost || ins.unit_cost || 0) * qtyInInsU;
+          touchedInsumos.push(ins);
+          insLogs.push({
+            sku: ins.sku || ki.sku || '',
+            nombre: ins.commercial_name || ki.nombre || '',
+            cantidad_por_kit: kiQty,
+            cantidad_total: totalUsed,
+            unidad: ki.unidad || targetU,
+            cantidad_en_unidad_insumo: qtyInInsU
+          });
+        }
+      }
+    }
+  };
+
+  expandConsume(p, q);
+  syncAllKitDerivedStocks();
+  if (!opts.skipInsumoPush && touchedInsumos.length && typeof pushInsumosToAPI === 'function') {
+    const uniqIns = Array.from(new Map(touchedInsumos.map(x => [String(x.sku || '').toUpperCase(), x])).values());
+    pushInsumosToAPI(uniqIns).catch(() => {});
+  }
+
+  return {
+    costoTotal,
+    costoUnitarioPromedio: Math.round((costoTotal / q) * 100) / 100,
+    desglose: [],
+    kit_consumo: { componentes: compLogs, insumos: insLogs },
+    touchedProds,
+    touchedInsumos
+  };
+}
+
+function recordMovementsForDetail(det, { fecha, tipo, referencia, nota, kitProd = null }) {
+  if (!det) return;
+  if (det.kit_consumo && Array.isArray(det.kit_consumo.componentes) && det.kit_consumo.componentes.length > 0) {
+    const kName = kitProd?.nombre || det.nombre_producto || det.id_producto;
+    det.kit_consumo.componentes.forEach(comp => {
+      DB.movimientos.push({
+        id: uid('MOV'),
+        fecha,
+        id_producto: comp.id_producto,
+        tipo,
+        cantidad: -comp.cantidad_total,
+        costo_unitario: comp.costo_unitario,
+        lotes_consumidos: comp.lotes_consumidos || [],
+        referencia,
+        nota: `${nota} · 📦 ${kName}`
+      });
+    });
+  } else {
+    DB.movimientos.push({
+      id: uid('MOV'),
+      fecha,
+      id_producto: det.id_producto,
+      tipo,
+      cantidad: -det.cantidad,
+      costo_unitario: det.costo_unitario,
+      lotes_consumidos: det.lotes_consumidos || [],
+      referencia,
+      nota
+    });
+  }
+}
+
+function restoreKitOrProducto(det, p, qtyToRestore, origen = 'principal', fechaFallback = '', opts = {}) {
+  const q = Math.max(0, parseInt(qtyToRestore ?? det?.cantidad, 10) || 0);
+  if (q <= 0) return { touchedProds: [], touchedInsumos: [] };
+  const touchedProds = [];
+  const touchedInsumos = [];
+
+  if (det && det.kit_consumo && Array.isArray(det.kit_consumo.componentes) && det.kit_consumo.componentes.length > 0) {
+    const origKitQty = Math.max(1, parseInt(det.cantidad, 10) || q);
+    const ratio = q / origKitQty;
+    det.kit_consumo.componentes.forEach(comp => {
+      const cp = getProducto(comp.id_producto);
+      if (!cp) return;
+      const rQty = Math.max(0, Math.round((Number(comp.cantidad_total) || (comp.cantidad_por_kit * origKitQty)) * ratio));
+      if (rQty > 0) {
+        restoreFifoLotesProducto(cp, comp.lotes_consumidos, rQty, comp.costo_unitario, origen, fechaFallback, rQty);
+        touchedProds.push(cp);
+      }
+    });
+    if (Array.isArray(det.kit_consumo.insumos)) {
+      det.kit_consumo.insumos.forEach(ki => {
+        const ins = findInsumoForKitItem(ki);
+        if (!ins) return;
+        const rIn = Math.round(((Number(ki.cantidad_en_unidad_insumo ?? ki.cantidad_total) || 0) * ratio) * 1000) / 1000;
+        if (rIn > 0) {
+          ins.stock = Math.round(((Number(ins.stock) || 0) + rIn) * 1000) / 1000;
+          ins.updated_at = new Date().toISOString();
+          touchedInsumos.push(ins);
+        }
+      });
+    }
+  } else if (p && isProductoKit(p)) {
+    p.kit_componentes.forEach(c => {
+      const cp = getProducto(c.id_producto);
+      if (!cp) return;
+      const rQty = q * Math.max(1, parseInt(c.cantidad, 10) || 1);
+      restoreFifoLotesProducto(cp, null, rQty, cp.costo, origen, fechaFallback, rQty);
+      touchedProds.push(cp);
+    });
+  } else if (p) {
+    restoreFifoLotesProducto(p, det?.lotes_consumidos, q, det?.costo_unitario ?? p.costo, origen, fechaFallback, q);
+    touchedProds.push(p);
+  }
+
+  syncAllKitDerivedStocks();
+  if (!opts.skipInsumoPush && touchedInsumos.length && typeof pushInsumosToAPI === 'function') {
+    const uniqIns = Array.from(new Map(touchedInsumos.map(x => [String(x.sku || '').toUpperCase(), x])).values());
+    pushInsumosToAPI(uniqIns).catch(() => {});
+  }
+  return { touchedProds, touchedInsumos };
+}
+
 let _lfEditRows = [];
 function openModalLotesFifo(pid) {
   const p = getProducto(pid);
   if (!p) return;
+  if (isProductoKit(p)) {
+    const lista = p.kit_componentes.map(c => `• ${c.cantidad} × ${getProducto(c.id_producto)?.nombre || c.id_producto}`).join('\n');
+    alert(`📦 "${p.nombre}" es un Kit / Pack.\n\nSu stock disponible (${getEffectiveStockProducto(p, 'principal')} uds) y su costo PEPS (${fmt(getKitComputedCost(p, 'principal'))}) se calculan automáticamente a partir de:\n\n${lista}\n\nPara agregar lotes PEPS o ajustar stock, hazlo en cada producto componente.`);
+    return;
+  }
   ensureFifoLotesProducto(p);
   document.getElementById('lf-prod-id').value = p.id;
   document.getElementById('lf-modal-title').textContent = `📦 Lotes PEPS · ${p.nombre}`;
@@ -7229,8 +7595,8 @@ function renderInventario() {
   const bajo=DB.productos.filter(p=>p.stock<=p.stock_min&&p.activo);
   document.getElementById('inv-alerts').innerHTML=bajo.map(p=>`<div class="alert-strip alert-${p.stock===0?'danger':'warning'}">${p.stock===0?'🚨':'⚠'} <strong>${p.nombre}</strong>: ${p.stock===0?'SIN STOCK':'Stock bajo'} (${p.stock}/${p.stock_min})</div>`).join('');
 
-  // Resumen de Stock en Cali
-  const prodsEnCali = DB.productos.filter(p => (p.stock_cali || 0) > 0);
+  // Resumen de Stock en Cali (excluye Kits armados para no duplicar valor de sus componentes)
+  const prodsEnCali = DB.productos.filter(p => (p.stock_cali || 0) > 0 && !isProductoKit(p));
   const totalUdsCali = prodsEnCali.reduce((a, p) => a + (p.stock_cali || 0), 0);
   const valorCostoCali = prodsEnCali.reduce((a, p) => a + getFifoTotalValue(p, 'cali'), 0);
   const valorVentaCali = prodsEnCali.reduce((a, p) => a + (p.precio || 0) * (p.stock_cali || 0), 0);
@@ -7271,17 +7637,23 @@ function renderInventario() {
   document.getElementById('inv-valor-total').textContent=`Valor bodega principal: ${fmt(valorTotal)}${valorCostoCali>0 ? ' · En Cali: ' + fmt(valorCostoCali) : ''}`;
   document.getElementById('inventario-table').innerHTML=`<table><thead><tr><th>ID</th><th>Producto</th><th>Categoría</th><th>Stock</th><th>📍 Cali</th><th>Mín.</th><th>Estado</th><th>Costo PEPS</th><th>Valor Stock</th></tr></thead><tbody>
     ${prods.map(p=>{
+      const isKit = isProductoKit(p);
       const e=p.stock===0?['badge-red','Sin Stock']:p.stock<=p.stock_min?['badge-gold','Bajo']:['badge-green','OK'];
       const sc = p.stock_cali || 0;
-      const activos = getFifoActiveLotes(p, 'principal');
+      const activos = isKit ? [] : getFifoActiveLotes(p, 'principal');
       const nextCosto = getFifoNextCost(p, 'principal');
       const valStock = getFifoTotalValue(p, 'principal');
       const hasMultiCost = activos.length > 1 && activos.some(l => Math.round(l.costo) !== Math.round(activos[0].costo));
       const lotesResumen = activos.map(l => `${l.restante}×${fmt(l.costo)}`).join(' → ');
-      const costoCell = hasMultiCost
-        ? `<div><span class="fw-600">${fmt(nextCosto)}</span> <button type="button" class="badge badge-gold" style="border:none;cursor:pointer;font-size:10px;margin-left:4px" onclick="openModalLotesFifo('${p.id}')" title="Orden PEPS: ${escapeHtml(lotesResumen)}">📦 ${activos.length} lotes</button></div><div style="font-size:10.5px;color:var(--ink3);margin-top:2px">${escapeHtml(lotesResumen)}</div>`
-        : `<div style="display:flex;align-items:center;gap:6px"><span>${fmt(nextCosto)}</span><button type="button" class="btn btn-xs btn-secondary" style="padding:1px 6px;font-size:10px" onclick="openModalLotesFifo('${p.id}')" title="Ver o editar lotes PEPS">📦</button></div>`;
-      return`<tr><td class="text-mono text-sm">${p.id}</td><td class="fw-600">${p.nombre}${p.tiene_descuento?'<span class="badge badge-purple" style="margin-left:6px;font-size:9px">DESC</span>':''}</td><td><span class="badge badge-gray">${p.categoria}</span></td><td class="fw-600 ${p.stock<=p.stock_min?'color-red':''}">${p.stock}</td><td>${sc>0?`<span class="badge badge-blue" title="Unidades en Cali">📍 ${sc}</span>`:'<span class="text-muted">—</span>'}</td><td class="text-muted">${p.stock_min}</td><td><span class="badge ${e[0]}">${e[1]}</span></td><td>${costoCell}</td><td class="fw-600">${fmt(valStock)}</td></tr>`;
+      const kitTitle = isKit ? p.kit_componentes.map(c => `${c.cantidad}× ${getProducto(c.id_producto)?.nombre || c.id_producto}`).join(', ') : '';
+      const costoCell = isKit
+        ? `<div title="${escapeHtml(kitTitle)}"><span class="fw-600">${fmt(nextCosto)}</span> <button type="button" class="badge badge-green" style="border:none;cursor:pointer;font-size:10px;margin-left:4px" onclick="openModalLotesFifo('${p.id}')">📦 Kit (${p.kit_componentes.length})</button></div>`
+        : hasMultiCost
+          ? `<div><span class="fw-600">${fmt(nextCosto)}</span> <button type="button" class="badge badge-gold" style="border:none;cursor:pointer;font-size:10px;margin-left:4px" onclick="openModalLotesFifo('${p.id}')" title="Orden PEPS: ${escapeHtml(lotesResumen)}">📦 ${activos.length} lotes</button></div><div style="font-size:10.5px;color:var(--ink3);margin-top:2px">${escapeHtml(lotesResumen)}</div>`
+          : `<div style="display:flex;align-items:center;gap:6px"><span>${fmt(nextCosto)}</span><button type="button" class="btn btn-xs btn-secondary" style="padding:1px 6px;font-size:10px" onclick="openModalLotesFifo('${p.id}')" title="Ver o editar lotes PEPS">📦</button></div>`;
+      const kitBadge = isKit ? `<span class="badge badge-green" style="margin-left:6px;font-size:9px" title="${escapeHtml(kitTitle)}">📦 KIT</span>` : '';
+      const valStockCell = isKit ? '<span class="text-muted" style="font-size:11px" title="Su valor físico ya está contado en sus productos componentes">En comp.</span>' : fmt(valStock);
+      return`<tr><td class="text-mono text-sm">${p.id}</td><td class="fw-600">${p.nombre}${kitBadge}${p.tiene_descuento?'<span class="badge badge-purple" style="margin-left:6px;font-size:9px">DESC</span>':''}</td><td><span class="badge badge-gray">${p.categoria}</span></td><td class="fw-600 ${p.stock<=p.stock_min?'color-red':''}">${p.stock}</td><td>${sc>0?`<span class="badge badge-blue" title="Unidades en Cali">📍 ${sc}</span>`:'<span class="text-muted">—</span>'}</td><td class="text-muted">${p.stock_min}</td><td><span class="badge ${e[0]}">${e[1]}</span></td><td>${costoCell}</td><td class="fw-600">${valStockCell}</td></tr>`;
     }).join('')}
   </tbody></table>`;
   renderMovimientosTabla();
@@ -7624,7 +7996,9 @@ function renderProductos() {
     const promoCell = enPromo
       ? `<span class="badge" style="font-size:9.5px;background:var(--gold-light);color:var(--gold);line-height:1.3;display:inline-block">🏷️ Ahora ${fmt(pOferta)}<br><span style="font-size:8.5px">hasta ${p.promo_hasta}</span></span>`
       : (pOferta > 0 && p.promo_desde ? `<span class="badge badge-gray" style="font-size:9px" title="Oferta ${fmt(pOferta)} del ${p.promo_desde} al ${p.promo_hasta}">⏳ ${p.promo_desde}</span>` : '');
-    return`<tr><td class="text-mono text-sm">${p.id}</td><td class="fw-600">${p.nombre}</td><td><span class="badge badge-gray">${p.categoria}</span></td><td>${costoCellHtml}</td><td class="fw-600">${precioCell}</td><td class="${m>=50?'color-sage':m>=35?'color-gold':'color-red'}">${margenCellHtml}</td><td class="${p.stock<=p.stock_min?'color-red':'color-sage'} fw-600">${p.stock}</td><td>${webBadge}</td><td>${promoCell}</td><td><div class="inline-actions"><button class="btn btn-xs btn-secondary" onclick="editProducto('${p.id}')" title="Editar y gestionar publicación web">✏️</button><button class="btn btn-xs btn-danger" onclick="deleteProducto('${p.id}')">🗑</button></div></td></tr>`;}).join('')}
+    const isKitP = isProductoKit(p);
+    const kitBadgeP = isKitP ? `<span class="badge badge-green" style="margin-left:5px;font-size:9px" title="Kit (${p.kit_componentes.length} componentes): descuenta stock de sus productos al vender">📦 KIT</span>` : '';
+    return`<tr><td class="text-mono text-sm">${p.id}</td><td class="fw-600">${p.nombre}${kitBadgeP}</td><td><span class="badge badge-gray">${p.categoria}</span></td><td>${costoCellHtml}</td><td class="fw-600">${precioCell}</td><td class="${m>=50?'color-sage':m>=35?'color-gold':'color-red'}">${margenCellHtml}</td><td class="${p.stock<=p.stock_min?'color-red':'color-sage'} fw-600">${p.stock}</td><td>${webBadge}</td><td>${promoCell}</td><td><div class="inline-actions"><button class="btn btn-xs btn-secondary" onclick="editProducto('${p.id}')" title="Editar y gestionar publicación web">✏️</button><button class="btn btn-xs btn-danger" onclick="deleteProducto('${p.id}')">🗑</button></div></td></tr>`;}).join('')}
     </tbody></table>
     ${paginationControlsHTML(_productosPage, totalPagesP, 'goToProductosPage')}`;
 }
@@ -7660,6 +8034,7 @@ function editProducto(id){
   document.getElementById('p-promo-pct').value=p.descuento_pct||(pOferta>0&&p.precio>0?Math.round((1-pOferta/p.precio)*1000)/10:'');
   document.getElementById('p-promo-desde').value=p.promo_desde||'';
   document.getElementById('p-promo-hasta').value=p.promo_hasta||'';
+  populateProductoKitBuilder(p);
   populateWebFieldsModal(p);
   calcMargenProd();openModal('modal-producto');
 }
@@ -8921,35 +9296,35 @@ function saveVenta(){
   const fechaVenta=document.getElementById('v-fecha').value||today();
   const origenStock=document.querySelector('input[name="v-origen-stock"]:checked')?.value || 'principal';
   const esCali = origenStock === 'cali';
-  const reqByProd = {};
   document.querySelectorAll('#venta-items .form-row').forEach(row=>{
     if(!valid)return;
     const prod=row.querySelector('.vi-prod');const qty=parseInt(row.querySelector('.vi-qty')?.value)||0;
     if(!prod?.value||qty<=0){valid=false;return;}
     const p=getProducto(prod.value);if(!p)return;
-    reqByProd[p.id] = (reqByProd[p.id] || 0) + qty;
-    const disp = esCali ? (p.stock_cali || 0) : p.stock;
-    if(disp < reqByProd[p.id]){
-      alert(`Stock insuficiente en ${esCali ? '📍 Stock Cali' : 'Bodega Principal'}: ${p.nombre} (${disp} disponibles)`);
-      valid=false;return;
-    }
     rawRows.push({ p, qty, precio: precioEnFecha(p, fechaVenta) });
   });
   if(!valid||rawRows.length===0){if(valid)alert('Agrega al menos un producto');return;}
 
+  const stockCheck = expandKitStockRequirements(rawRows, origenStock);
+  if (!stockCheck.ok) { alert(stockCheck.message); return; }
+
   const items=[];let totalBruto=0,costoProd=0;
+  const touchedProds = new Set();
   rawRows.forEach(({ p, qty, precio }) => {
-    const fifoRes = consumeFifoLotesProducto(p, qty, origenStock);
+    const res = consumeKitOrProducto(p, qty, origenStock);
+    touchedProds.add(p);
+    res.touchedProds.forEach(tp => touchedProds.add(tp));
     totalBruto += precio * qty;
-    costoProd += fifoRes.costoTotal;
+    costoProd += res.costoTotal;
     items.push({
       id:uid('DET'),
       id_venta:'',
       id_producto:p.id,
       cantidad:qty,
       precio_unitario:precio,
-      costo_unitario:fifoRes.costoUnitarioPromedio,
-      lotes_consumidos:fifoRes.desglose,
+      costo_unitario:res.costoUnitarioPromedio,
+      lotes_consumidos:res.desglose,
+      kit_consumo:res.kit_consumo || undefined,
       subtotal:precio*qty
     });
   });
@@ -8994,16 +9369,12 @@ function saveVenta(){
   items.forEach(d=>{
     const p=getProducto(d.id_producto);
     if(p){
-      DB.movimientos.push({
-        id:uid('MOV'),
-        fecha:venta.fecha,
-        id_producto:p.id,
+      recordMovementsForDetail(d, {
+        fecha: venta.fecha,
         tipo: esCali ? 'venta_cali' : 'venta',
-        cantidad:-d.cantidad,
-        costo_unitario:d.costo_unitario,
-        lotes_consumidos:d.lotes_consumidos,
-        referencia:vid,
-        nota: esCali ? `Venta ${vid} (📍 Stock Cali)` : `Venta ${vid}`
+        referencia: vid,
+        nota: esCali ? `Venta ${vid} (📍 Stock Cali)` : `Venta ${vid}`,
+        kitProd: p
       });
     }
   });
@@ -9013,7 +9384,7 @@ function saveVenta(){
   sincronizarGastoPasarela(venta);
   saveDB();
   syncVentaToFirestore(venta, items).catch(e=>console.warn('[syncVenta]',e.message));
-  items.forEach(d=>{const p=getProducto(d.id_producto);if(p)syncProductoToFirestore(p).catch(()=>{});});
+  touchedProds.forEach(tp => syncProductoToFirestore(tp).catch(()=>{}));
   closeModal('modal-venta');
   const activePage=document.querySelector('.nav-item.active')?.getAttribute('onclick')?.match(/'(\w+)'/)?.[1]||'dashboard';
   renderPage(activePage);
@@ -9086,19 +9457,34 @@ async function guardarDevolucion(){
   const devCali = v.origen_stock === 'cali';
   const detsVenta = getVentaDetalle(ventaId);
   let costoDevuelto = 0;
+  const touchedSet = new Set();
   items.forEach(i=>{
     const p=getProducto(i.id_producto);
     if(p){
       const detOrig = detsVenta.find(d => d.id_producto === p.id);
       const cUnit = detOrig?.costo_unitario ?? p.costo;
       costoDevuelto += (Number(cUnit) || 0) * i.cantidad;
-      restoreFifoLotesProducto(p, detOrig?.lotes_consumidos, i.cantidad, cUnit, devCali ? 'cali' : 'principal', v.fecha, i.cantidad);
-      const movDev = {id:uid('MOV'),fecha:today(),id_producto:p.id,tipo:'ajuste',cantidad:i.cantidad,costo_unitario:cUnit,referencia:ventaId,nota:'Devolución venta '+ventaId+(devCali?' (📍 Stock Cali)':'')};
-      DB.movimientos.push(movDev);
-      syncProductoToFirestore(p).catch(()=>{});
-      syncMovimientoToFirestore(movDev).catch(()=>{});
+      const r = restoreKitOrProducto(detOrig, p, i.cantidad, devCali ? 'cali' : 'principal', v.fecha);
+      touchedSet.add(p);
+      r.touchedProds.forEach(tp => touchedSet.add(tp));
+      if (detOrig?.kit_consumo && Array.isArray(detOrig.kit_consumo.componentes)) {
+        const ratio = i.cantidad / Math.max(1, parseInt(detOrig.cantidad, 10) || i.cantidad);
+        detOrig.kit_consumo.componentes.forEach(comp => {
+          const rQty = Math.max(0, Math.round((Number(comp.cantidad_total) || comp.cantidad_por_kit) * ratio));
+          if (rQty > 0) {
+            const movDev = {id:uid('MOV'),fecha:today(),id_producto:comp.id_producto,tipo:'ajuste',cantidad:rQty,costo_unitario:comp.costo_unitario,referencia:ventaId,nota:`Devolución ${ventaId} · 📦 ${p.nombre}${devCali?' (📍 Cali)':''}`};
+            DB.movimientos.push(movDev);
+            syncMovimientoToFirestore(movDev).catch(()=>{});
+          }
+        });
+      } else {
+        const movDev = {id:uid('MOV'),fecha:today(),id_producto:p.id,tipo:'ajuste',cantidad:i.cantidad,costo_unitario:cUnit,referencia:ventaId,nota:'Devolución venta '+ventaId+(devCali?' (📍 Stock Cali)':'')};
+        DB.movimientos.push(movDev);
+        syncMovimientoToFirestore(movDev).catch(()=>{});
+      }
     }
   });
+  touchedSet.forEach(tp => syncProductoToFirestore(tp).catch(()=>{}));
 
   // Financial effect
   if(tipo==='reembolso'){
@@ -9169,9 +9555,153 @@ function openModalProducto(){
   if (chkTarjeta) chkTarjeta.checked = true;
   document.getElementById('prod-margen-preview').innerHTML='';
   poblarSelectCategoriaProducto('');
+  populateProductoKitBuilder(null);
   populateWebFieldsModal(null);
   calcMargenProd();
   openModal('modal-producto');
+}
+
+function populateProductoKitInsumosDatalist() {
+  const dl = document.getElementById('dl-p-kit-insumos');
+  if (!dl) return;
+  dl.innerHTML = (DB.insumos || []).map(i => {
+    const n = i.commercial_name || i.name || i.sku || '';
+    const u = i.cost_unit || 'u';
+    return `<option value="${escapeHtml(n)}">${escapeHtml(i.sku || '')} · Stock: ${Number(i.stock) || 0} ${escapeHtml(u)}</option>`;
+  }).join('');
+}
+
+function populateProductoKitBuilder(p) {
+  const chk = document.getElementById('p-es-kit');
+  const compRows = document.getElementById('p-kit-comp-rows');
+  const insRows = document.getElementById('p-kit-ins-rows');
+  if (!chk || !compRows || !insRows) return;
+  compRows.innerHTML = '';
+  insRows.innerHTML = '';
+  populateProductoKitInsumosDatalist();
+  const isKit = Boolean(p && p.es_kit && Array.isArray(p.kit_componentes) && p.kit_componentes.length > 0);
+  chk.checked = isKit;
+  if (isKit) {
+    p.kit_componentes.forEach(c => addProductoKitCompRow(c));
+    (p.kit_insumos || []).forEach(ki => addProductoKitInsumoRow(ki));
+  }
+  toggleProductoKitSection();
+}
+
+function toggleProductoKitSection() {
+  const chk = document.getElementById('p-es-kit');
+  const builder = document.getElementById('p-kit-builder');
+  const stockInp = document.getElementById('p-stock');
+  const on = Boolean(chk && chk.checked);
+  if (builder) builder.style.display = on ? 'block' : 'none';
+  if (stockInp) {
+    stockInp.readOnly = on;
+    stockInp.style.opacity = on ? '0.65' : '1';
+    stockInp.title = on ? 'Calculado automáticamente según los componentes del Kit' : '';
+  }
+  if (on && document.getElementById('p-kit-comp-rows')?.children.length === 0) {
+    addProductoKitCompRow();
+  }
+  updateProductoKitSummary();
+}
+
+function addProductoKitCompRow(prefill = {}) {
+  const container = document.getElementById('p-kit-comp-rows');
+  if (!container) return;
+  const selfId = document.getElementById('p-id')?.value || '';
+  const opts = (DB.productos || [])
+    .filter(x => x.id !== selfId && !isProductoKit(x))
+    .sort((a, b) => String(a.nombre || '').localeCompare(String(b.nombre || ''), 'es'))
+    .map(x => `<option value="${escapeHtml(x.id)}" ${x.id === prefill.id_producto ? 'selected' : ''}>${escapeHtml(x.nombre)} (Stock: ${x.stock} · Costo: ${fmt(getFifoNextCost(x, 'principal'))})</option>`)
+    .join('');
+  const row = document.createElement('div');
+  row.className = 'pk-comp-row';
+  row.style.cssText = 'display:grid;grid-template-columns:1fr 84px auto;gap:6px;align-items:center';
+  row.innerHTML = `
+    <select class="pk-prod" onchange="updateProductoKitSummary()" style="font-size:12.5px;padding:6px 8px">
+      <option value="">— Seleccionar producto —</option>
+      ${opts}
+    </select>
+    <input type="number" class="pk-qty" min="1" step="1" value="${Math.max(1, parseInt(prefill.cantidad, 10) || 1)}" placeholder="Cant." oninput="updateProductoKitSummary()" style="font-size:12.5px;padding:6px 8px">
+    <button type="button" class="btn btn-xs btn-secondary" onclick="this.parentElement.remove();updateProductoKitSummary()" style="padding:5px 8px">✕</button>
+  `;
+  container.appendChild(row);
+  updateProductoKitSummary();
+}
+
+function addProductoKitInsumoRow(prefill = {}) {
+  const container = document.getElementById('p-kit-ins-rows');
+  if (!container) return;
+  const u = prefill.unidad || 'u';
+  const row = document.createElement('div');
+  row.className = 'pk-ins-row';
+  row.style.cssText = 'display:grid;grid-template-columns:1.5fr 80px 70px auto;gap:6px;align-items:center';
+  row.innerHTML = `
+    <input type="text" class="pki-name" list="dl-p-kit-insumos" placeholder="Caja / sticker / bolsa..." value="${escapeHtml(prefill.nombre || '')}" oninput="updateProductoKitSummary()" style="font-size:12.5px;padding:6px 8px">
+    <input type="number" class="pki-qty" min="0" step="any" value="${prefill.cantidad != null ? prefill.cantidad : 1}" placeholder="Cant." oninput="updateProductoKitSummary()" style="font-size:12.5px;padding:6px 8px">
+    <select class="pki-unit" onchange="updateProductoKitSummary()" style="font-size:12.5px;padding:6px 6px">
+      <option value="u" ${u === 'u' ? 'selected' : ''}>u</option>
+      <option value="g" ${u === 'g' ? 'selected' : ''}>g</option>
+      <option value="ml" ${u === 'ml' ? 'selected' : ''}>ml</option>
+    </select>
+    <button type="button" class="btn btn-xs btn-secondary" onclick="this.parentElement.remove();updateProductoKitSummary()" style="padding:5px 8px">✕</button>
+  `;
+  container.appendChild(row);
+  updateProductoKitSummary();
+}
+
+function collectProductoKitData() {
+  const isKit = Boolean(document.getElementById('p-es-kit')?.checked);
+  if (!isKit) return { es_kit: false, kit_componentes: [], kit_insumos: [] };
+  const compMap = new Map();
+  document.querySelectorAll('#p-kit-comp-rows .pk-comp-row').forEach(r => {
+    const pid = r.querySelector('.pk-prod')?.value || '';
+    const qty = Math.max(1, parseInt(r.querySelector('.pk-qty')?.value, 10) || 1);
+    if (pid) compMap.set(pid, (compMap.get(pid) || 0) + qty);
+  });
+  const kit_componentes = Array.from(compMap.entries()).map(([id_producto, cantidad]) => ({ id_producto, cantidad }));
+  const kit_insumos = [];
+  document.querySelectorAll('#p-kit-ins-rows .pk-ins-row').forEach(r => {
+    const nombre = (r.querySelector('.pki-name')?.value || '').trim();
+    const cantidad = parseFloat(r.querySelector('.pki-qty')?.value) || 0;
+    const unidad = r.querySelector('.pki-unit')?.value || 'u';
+    if (nombre && cantidad > 0) {
+      const ins = findInsumoForKitItem({ nombre });
+      kit_insumos.push({ sku: ins?.sku || '', nombre: ins?.commercial_name || nombre, cantidad, unidad });
+    }
+  });
+  return { es_kit: kit_componentes.length > 0, kit_componentes, kit_insumos };
+}
+
+function updateProductoKitSummary() {
+  const sumEl = document.getElementById('p-kit-summary');
+  const chk = document.getElementById('p-es-kit');
+  if (!sumEl || !chk || !chk.checked) return;
+  const data = collectProductoKitData();
+  if (!data.kit_componentes.length) {
+    sumEl.innerHTML = '<span style="color:var(--ink3)">Agrega al menos un producto componente para calcular stock y costo del Kit.</span>';
+    return;
+  }
+  const tmpProd = { es_kit: true, id: document.getElementById('p-id')?.value || '__TMP__', kit_componentes: data.kit_componentes, kit_insumos: data.kit_insumos };
+  const stockAvail = getEffectiveStockProducto(tmpProd, 'principal');
+  const costCalc = getKitComputedCost(tmpProd, 'principal');
+  const stockInp = document.getElementById('p-stock');
+  if (stockInp) stockInp.value = stockAvail;
+  sumEl.innerHTML = `
+    <div>
+      <strong>Stock armado disponible:</strong> <span class="badge ${stockAvail > 0 ? 'badge-green' : 'badge-red'}">${stockAvail} kits</span>
+      · <strong>Costo suma componentes:</strong> <span class="fw-600">${fmt(costCalc)}</span>
+    </div>
+    <button type="button" class="btn btn-xs btn-secondary" onclick="aplicarCostoKit('${costCalc}')">↙ Usar costo ${fmt(costCalc)}</button>
+  `;
+}
+
+function aplicarCostoKit(val) {
+  const el = document.getElementById('p-costo');
+  if (el && Number(val) > 0) {
+    el.value = Math.round(Number(val));
+    calcMargenProd();
+  }
 }
 
 function setSimMargenPreset(pct){
@@ -9884,10 +10414,24 @@ async function saveProducto(publishToWeb = false){
   const galleryBase64List = _currentWebGalleryNew.map(item => typeof item === 'string' ? item : item.dataUrl).filter(Boolean);
   const existingGalleryList = [..._currentWebGalleryExisting];
   const existingProd = existingId ? getProducto(existingId) : null;
+  const kitData = collectProductoKitData();
+  if (document.getElementById('p-es-kit')?.checked && kitData.kit_componentes.length === 0) {
+    alert('Si marcas este producto como Kit / Pack, debes agregar al menos un producto componente.');
+    return;
+  }
+  const finalCosto = kitData.es_kit
+    ? (getKitComputedCost({ es_kit: true, id: targetId || '__TMP__', kit_componentes: kitData.kit_componentes, kit_insumos: kitData.kit_insumos }, 'principal') || costo)
+    : costo;
+  const finalStock = kitData.es_kit
+    ? getEffectiveStockProducto({ es_kit: true, id: targetId || '__TMP__', kit_componentes: kitData.kit_componentes }, 'principal')
+    : (parseInt(document.getElementById('p-stock').value)||0);
   const data={
-    nombre,categoria,costo,precio,
+    nombre,categoria,costo:finalCosto,precio,
     precio_custom: true,
-    stock:parseInt(document.getElementById('p-stock').value)||0,
+    es_kit: kitData.es_kit,
+    kit_componentes: kitData.kit_componentes,
+    kit_insumos: kitData.kit_insumos,
+    stock:finalStock,
     stock_min:parseInt(document.getElementById('p-stock-min').value)||5,
     desc:document.getElementById('p-desc').value.trim(),
     tiene_descuento:document.getElementById('p-tiene-descuento').checked,
@@ -9920,29 +10464,33 @@ async function saveProducto(publishToWeb = false){
     const prevCosto = Math.round(Number(existingProd.costo) || 0);
     Object.assign(existingProd, data);
     prodRef = existingProd;
-    ensureFifoLotesProducto(prodRef);
-    const activosNow = (prodRef.lotes_costo || []).filter(l => l.restante > 0);
-    if (Math.round(costo) !== prevCosto && activosNow.length > 0) {
-      activosNow[0].costo = Math.round(costo);
-    }
-    if (data.stock > prevStock) {
-      const diff = data.stock - prevStock;
-      prodRef.stock = prevStock;
-      addFifoLoteProducto(prodRef, { fecha: today(), cantidad: diff, costo: Math.round(costo), nota: 'Ajuste manual en ficha de producto', origen: 'principal' });
-    } else if (data.stock < prevStock) {
-      const diff = prevStock - data.stock;
-      prodRef.stock = prevStock;
-      consumeFifoLotesProducto(prodRef, diff, 'principal');
+    if (isProductoKit(prodRef)) {
+      syncAllKitDerivedStocks();
     } else {
-      _reconcileLotesWithStock(prodRef, 'principal');
+      ensureFifoLotesProducto(prodRef);
+      const activosNow = (prodRef.lotes_costo || []).filter(l => l.restante > 0);
+      if (Math.round(costo) !== prevCosto && activosNow.length > 0) {
+        activosNow[0].costo = Math.round(costo);
+      }
+      if (data.stock > prevStock) {
+        const diff = data.stock - prevStock;
+        prodRef.stock = prevStock;
+        addFifoLoteProducto(prodRef, { fecha: today(), cantidad: diff, costo: Math.round(costo), nota: 'Ajuste manual en ficha de producto', origen: 'principal' });
+      } else if (data.stock < prevStock) {
+        const diff = prevStock - data.stock;
+        prodRef.stock = prevStock;
+        consumeFifoLotesProducto(prodRef, diff, 'principal');
+      } else {
+        _reconcileLotesWithStock(prodRef, 'principal');
+      }
     }
   } else {
     prodRef = {id: targetId, ...data};
-    if (prodRef.stock > 0) {
+    if (!isProductoKit(prodRef) && prodRef.stock > 0) {
       prodRef.lotes_costo = [{
         id: uid('LOT'),
         fecha: today(),
-        costo: Math.round(costo),
+        costo: Math.round(finalCosto),
         cantidad_inicial: prodRef.stock,
         restante: prodRef.stock,
         nota: 'Stock inicial de producto',
@@ -9953,6 +10501,7 @@ async function saveProducto(publishToWeb = false){
     }
     prodRef.lotes_costo_cali = [];
     DB.productos.push(prodRef);
+    if (isProductoKit(prodRef)) syncAllKitDerivedStocks();
   }
   syncProductoToFirestore(prodRef).catch(()=>{});
 
@@ -10529,7 +11078,7 @@ function onEntradaProductoChange(){
 
 function openModalEntrada(){
   document.getElementById('e-fecha').value=today();
-  const activosOrdenados = DB.productos.filter(p=>p.activo).sort((a,b)=>a.nombre.localeCompare(b.nombre,'es'));
+  const activosOrdenados = DB.productos.filter(p=>p.activo && !isProductoKit(p)).sort((a,b)=>a.nombre.localeCompare(b.nombre,'es'));
   document.getElementById('e-producto').innerHTML='<option value="">— Selecciona un producto —</option>' + activosOrdenados.map(p=>`<option value="${p.id}">${p.nombre} (Stock: ${p.stock})</option>`).join('');
   ['e-cantidad','e-costo','e-nota'].forEach(id=>document.getElementById(id).value='');
   document.getElementById('e-costo').placeholder='Ej: 2500';
@@ -10541,6 +11090,7 @@ function saveEntrada(){
   if(!pid||qty<=0){alert('Selecciona producto y cantidad');return;}
   const p=getProducto(pid);
   if(p){
+    if(isProductoKit(p)){ alert('Este producto es un Kit / Pack: su stock se calcula automáticamente desde sus componentes.'); return; }
     const fechaEnt = document.getElementById('e-fecha').value || today();
     const rawCosto = parseFloat(document.getElementById('e-costo').value);
     const costoLote = (!isNaN(rawCosto) && rawCosto > 0) ? Math.round(rawCosto) : (Number(p.costo) || 0);
@@ -10575,11 +11125,13 @@ function saveAjuste(){
   if(!pid||qty<=0){alert('Selecciona producto y cantidad');return;}
   const p=getProducto(pid);
   if(p){
-    const fifoRes = consumeFifoLotesProducto(p, qty, 'principal');
-    const mov = {id:uid('MOV'),fecha:today(),id_producto:pid,tipo,cantidad:-qty,costo_unitario:fifoRes.costoUnitarioPromedio,lotes_consumidos:fifoRes.desglose,nota:document.getElementById('aj-nota').value};
-    DB.movimientos.push(mov);
+    const chk = expandKitStockRequirements([{ p, qty }], 'principal');
+    if (!chk.ok) { alert(chk.message); return; }
+    const res = consumeKitOrProducto(p, qty, 'principal');
+    const detTmp = { id_producto: pid, cantidad: qty, costo_unitario: res.costoUnitarioPromedio, lotes_consumidos: res.desglose, kit_consumo: res.kit_consumo };
+    recordMovementsForDetail(detTmp, { fecha: today(), tipo, referencia: '', nota: document.getElementById('aj-nota').value || tipo, kitProd: p });
     syncProductoToFirestore(p).catch(()=>{});
-    syncMovimientoToFirestore(mov).catch(()=>{});
+    res.touchedProds.forEach(tp => syncProductoToFirestore(tp).catch(()=>{}));
     saveDB();closeModal('modal-ajuste');renderInventario();
   }
 }
@@ -10616,7 +11168,7 @@ function onCambioTipoStockCali() {
 function addStockCaliItem() {
   const tipo = document.getElementById('sc-tipo').value;
   const esEnviar = tipo === 'enviar';
-  const prods = DB.productos.filter(p => p.activo && (esEnviar ? p.stock > 0 : (p.stock_cali || 0) > 0));
+  const prods = DB.productos.filter(p => p.activo && !isProductoKit(p) && (esEnviar ? p.stock > 0 : (p.stock_cali || 0) > 0));
   const list = document.getElementById('sc-items-list');
   if (!list) return;
   if (!prods.length) {
@@ -10749,17 +11301,18 @@ function saveMuestra(){
   const pid=document.getElementById('m-producto').value;const qty=parseInt(document.getElementById('m-cantidad').value)||0;const tipo=document.getElementById('m-tipo').value;
   if(!pid||qty<=0){alert('Selecciona producto y cantidad');return;}
   const p=getProducto(pid);
-  if(p.stock<qty){alert(`Stock insuficiente: ${p.nombre} tiene ${p.stock} unidades`);return;}
-  const fifoRes = consumeFifoLotesProducto(p, qty, 'principal');
+  const chk = expandKitStockRequirements([{ p, qty }], 'principal');
+  if(!chk.ok){alert(chk.message);return;}
+  const res = consumeKitOrProducto(p, qty, 'principal');
   const nota=document.getElementById('m-nota').value;
   const fechaM=document.getElementById('m-fecha').value;
-  const mov = {id:uid('MOV'),fecha:fechaM,id_producto:pid,tipo,cantidad:-qty,costo_unitario:fifoRes.costoUnitarioPromedio,lotes_consumidos:fifoRes.desglose,nota:`${tipo}: ${nota}`};
-  DB.movimientos.push(mov);
+  const detTmp = { id_producto: pid, cantidad: qty, costo_unitario: res.costoUnitarioPromedio, lotes_consumidos: res.desglose, kit_consumo: res.kit_consumo };
+  recordMovementsForDetail(detTmp, { fecha: fechaM, tipo, referencia: '', nota: `${tipo}: ${nota}`, kitProd: p });
   if(!DB.muestras)DB.muestras=[];
-  const mue = {id:uid('MUE'),fecha:fechaM,id_producto:pid,cantidad:qty,tipo,nota,costo_unitario:fifoRes.costoUnitarioPromedio,costo_total:Math.round(fifoRes.costoTotal),lotes_consumidos:fifoRes.desglose};
+  const mue = {id:uid('MUE'),fecha:fechaM,id_producto:pid,cantidad:qty,tipo,nota,costo_unitario:res.costoUnitarioPromedio,costo_total:Math.round(res.costoTotal),lotes_consumidos:res.desglose,kit_consumo:res.kit_consumo||undefined};
   DB.muestras.push(mue);
   syncProductoToFirestore(p).catch(()=>{});
-  syncMovimientoToFirestore(mov).catch(()=>{});
+  res.touchedProds.forEach(tp => syncProductoToFirestore(tp).catch(()=>{}));
   syncMuestraToFirestore(mue).catch(()=>{});
   saveDB();closeModal('modal-muestra');renderInventario();
 }
@@ -12403,24 +12956,23 @@ async function confirmarPedidoWeb(pedidoKey) {
       let costo = prod ? (prod.costo || 0) : 0;
       let costoLinea = costo * qty;
       let lotesCons = [];
+      let kitConsumo = undefined;
 
       if (prod && prod.stock !== undefined) {
-        const fifoRes = consumeFifoLotesProducto(prod, qty, 'principal');
-        costo = fifoRes.costoUnitarioPromedio;
-        costoLinea = fifoRes.costoTotal;
-        lotesCons = fifoRes.desglose;
-        DB.movimientos.push({
-          id: uid('MOV'),
+        const res = consumeKitOrProducto(prod, qty, 'principal');
+        costo = res.costoUnitarioPromedio;
+        costoLinea = res.costoTotal;
+        lotesCons = res.desglose;
+        kitConsumo = res.kit_consumo || undefined;
+        const detMov = { id_producto: prod.id, cantidad: qty, costo_unitario: costo, lotes_consumidos: lotesCons, kit_consumo: kitConsumo };
+        recordMovementsForDetail(detMov, {
           fecha: today(),
-          id_producto: prod.id,
           tipo: 'venta',
-          cantidad: -qty,
-          costo_unitario: costo,
-          lotes_consumidos: lotesCons,
           referencia: ventaNum,
-          nota: 'Venta Tienda Web · ' + (pedido.cliente_nombre || '')
+          nota: 'Venta Tienda Web · ' + (pedido.cliente_nombre || ''),
+          kitProd: prod
         });
-        try { syncProductoToFirestore(prod); } catch(e){}
+        try { syncProductoToFirestore(prod); res.touchedProds.forEach(tp => syncProductoToFirestore(tp)); } catch(e){}
       }
 
       costoTotalVenta += costoLinea;
@@ -12433,6 +12985,7 @@ async function confirmarPedidoWeb(pedidoKey) {
         precio_unitario: precioUnit,
         costo_unitario: costo,
         lotes_consumidos: lotesCons,
+        kit_consumo: kitConsumo,
         subtotal: precioUnit * qty
       });
     });
@@ -12799,17 +13352,23 @@ async function confirmarPedidoDist(pedidoId, currentState) {
       destinatario_notas: pedido.destinatario_notas || '',
       flete: pedido.flete || 0
     };
-    // Deduct stock (PEPS)
+    // Deduct stock (PEPS + componentes de Kit si aplica)
     items.forEach(det => {
       const p = getProducto(det.id_producto);
       if (p && p.stock >= det.cantidad) {
-        const fifoRes = consumeFifoLotesProducto(p, det.cantidad, 'principal');
-        det.costo_unitario = fifoRes.costoUnitarioPromedio;
-        det.lotes_consumidos = fifoRes.desglose;
-        DB.movimientos.push({id:'MOV-'+det.id, fecha:venta.fecha, id_producto:p.id,
-          tipo:'venta', cantidad:-det.cantidad, costo_unitario:det.costo_unitario, lotes_consumidos:det.lotes_consumidos,
-          referencia:pedidoId, nota:'Pedido '+pedido.num+' · '+pedido.dist_nombre});
+        const res = consumeKitOrProducto(p, det.cantidad, 'principal');
+        det.costo_unitario = res.costoUnitarioPromedio;
+        det.lotes_consumidos = res.desglose;
+        det.kit_consumo = res.kit_consumo || undefined;
+        recordMovementsForDetail(det, {
+          fecha: venta.fecha,
+          tipo: 'venta',
+          referencia: pedidoId,
+          nota: 'Pedido ' + pedido.num + ' · ' + pedido.dist_nombre,
+          kitProd: p
+        });
         syncProductoToFirestore(p).catch(()=>{});
+        res.touchedProds.forEach(tp => syncProductoToFirestore(tp).catch(()=>{}));
       }
     });
     venta.costo_productos = Math.round(items.reduce((a, i) => a + ((Number(i.costo_unitario) || 0) * i.cantidad), 0));
@@ -12891,18 +13450,27 @@ async function cancelarPedidoDist(pedidoId) {
   const wasConfirmed = pedido.estado_pago === 'confirmado';
   if (wasConfirmed) {
     const detsDist = getVentaDetalle(pedidoId);
+    const touchedSet = new Set();
     (pedido.items||[]).forEach(i => {
       const p = getProducto(i.id);
-      if (p) {
-        const detOrig = detsDist.find(d => d.id_producto === i.id);
-        const cUnit = detOrig?.costo_unitario ?? i.costo ?? p.costo;
-        restoreFifoLotesProducto(p, detOrig?.lotes_consumidos, i.cantidad, cUnit, 'principal', pedido.fecha, i.cantidad);
+      const detOrig = detsDist.find(d => d.id_producto === i.id);
+      const cUnit = detOrig?.costo_unitario ?? i.costo ?? p?.costo ?? 0;
+      const r = restoreKitOrProducto(detOrig, p, i.cantidad, 'principal', pedido.fecha);
+      if (p) touchedSet.add(p);
+      r.touchedProds.forEach(tp => touchedSet.add(tp));
+      if (detOrig?.kit_consumo && Array.isArray(detOrig.kit_consumo.componentes)) {
+        detOrig.kit_consumo.componentes.forEach(comp => {
+          DB.movimientos.push({id:uid('MOV'), fecha:today(), id_producto:comp.id_producto,
+            tipo:'ajuste', cantidad:comp.cantidad_total, costo_unitario:comp.costo_unitario,
+            referencia:pedidoId, nota:'Cancelación pedido '+(pedido.num||pedidoId)+' · 📦 '+(p?.nombre||i.id)});
+        });
+      } else if (p) {
         DB.movimientos.push({id:'MOV-CANC-'+pedidoId+'-'+i.id, fecha:today(), id_producto:p.id,
           tipo:'ajuste', cantidad:i.cantidad, costo_unitario:cUnit,
           referencia:pedidoId, nota:'Cancelación pedido '+(pedido.num||pedidoId)});
-        syncProductoToFirestore(p).catch(()=>{});
       }
     });
+    touchedSet.forEach(tp => syncProductoToFirestore(tp).catch(()=>{}));
     DB.ventas = DB.ventas.filter(v => v.id !== pedidoId);
     DB.detalle_ventas = DB.detalle_ventas.filter(d => d.id_venta !== pedidoId);
     await saveDB();
@@ -13539,27 +14107,29 @@ function updateDistConsecutivo() {
 
 function saveVentaDist() {
   const rawRows = []; let totalBruto = 0, valid = true;
-  const reqByProd = {};
   document.querySelectorAll('#dv-items .form-row').forEach(row => {
     if (!valid) return;
     const prod = row.querySelector('.dv-prod');
     const qty  = parseInt(row.querySelector('.dv-qty')?.value)||0;
     if (!prod?.value || qty <= 0) { valid = false; return; }
     const p = getProducto(prod.value); if (!p) return;
-    reqByProd[p.id] = (reqByProd[p.id] || 0) + qty;
-    if (p.stock < reqByProd[p.id]) { alert('Stock insuficiente: ' + p.nombre + ' (' + p.stock + ' disponibles)'); valid = false; return; }
     const prUnit = precioEnFecha(p, document.getElementById('dv-fecha')?.value || today());
     totalBruto += prUnit * qty;
     rawRows.push({ p, qty, prUnit });
   });
   if (!valid || rawRows.length === 0) { if(valid) alert('Agrega al menos un producto'); return; }
+  const stockCheck = expandKitStockRequirements(rawRows, 'principal');
+  if (!stockCheck.ok) { alert(stockCheck.message); return; }
   if (totalBruto < 70000) { alert('El pedido mínimo para distribuidoras es de ' + fmt(70000)); return; }
 
   const items = []; let costoProd = 0;
+  const touchedProds = new Set();
   rawRows.forEach(({ p, qty, prUnit }) => {
-    const fifoRes = consumeFifoLotesProducto(p, qty, 'principal');
-    costoProd += fifoRes.costoTotal;
-    items.push({id:uid('DET'),id_venta:'',id_producto:p.id,cantidad:qty,precio_unitario:prUnit,costo_unitario:fifoRes.costoUnitarioPromedio,lotes_consumidos:fifoRes.desglose,subtotal:prUnit*qty});
+    const res = consumeKitOrProducto(p, qty, 'principal');
+    touchedProds.add(p);
+    res.touchedProds.forEach(tp => touchedProds.add(tp));
+    costoProd += res.costoTotal;
+    items.push({id:uid('DET'),id_venta:'',id_producto:p.id,cantidad:qty,precio_unitario:prUnit,costo_unitario:res.costoUnitarioPromedio,lotes_consumidos:res.desglose,kit_consumo:res.kit_consumo||undefined,subtotal:prUnit*qty});
   });
 
   const consecutivo = getNextDistConsecutivo();
@@ -13589,16 +14159,20 @@ function saveVentaDist() {
     dist_consecutivo: consecutivo
   };
 
-  // Registrar movimientos
+  // Registrar movimientos (incluyendo componentes si es Kit)
   items.forEach(d => {
     const p = getProducto(d.id_producto);
     if (p) {
-      DB.movimientos.push({id:uid('MOV'),fecha:venta.fecha,id_producto:p.id,tipo:'venta',
-        cantidad:-d.cantidad,costo_unitario:d.costo_unitario,lotes_consumidos:d.lotes_consumidos,referencia:vid,
-        nota:'Pedido #' + String(consecutivo).padStart(4,'0') + ' - ' + _currentDist.nombre});
-      syncProductoToFirestore(p).catch(()=>{});
+      recordMovementsForDetail(d, {
+        fecha: venta.fecha,
+        tipo: 'venta',
+        referencia: vid,
+        nota: 'Pedido #' + String(consecutivo).padStart(4,'0') + ' - ' + _currentDist.nombre,
+        kitProd: p
+      });
     }
   });
+  touchedProds.forEach(tp => syncProductoToFirestore(tp).catch(()=>{}));
   if (cid) { const cl = getCliente(cid); if(cl) cl.total_historico = (cl.total_historico||0) + venta.total_pagado; }
 
   DB.ventas.push(venta);
