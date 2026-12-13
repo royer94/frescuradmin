@@ -9571,6 +9571,48 @@ function populateProductoKitInsumosDatalist() {
   }).join('');
 }
 
+let _lastSilentKitInsumoSync = 0;
+async function syncMissingInsumosForKitsSilent() {
+  if ((Date.now() - _lastSilentKitInsumoSync) < 15000) return;
+  _lastSilentKitInsumoSync = Date.now();
+  try {
+    let url = '/api/insumos?t=' + Date.now();
+    if (window.location.protocol === 'file:') {
+      url = 'https://frescuradmin.vercel.app/api/insumos.php?t=' + Date.now();
+    }
+    const resp = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'Accept': 'application/json',
+        'Authorization': 'Bearer ' + (typeof FN_WEB_PUBLISH_TOKEN !== 'undefined' ? FN_WEB_PUBLISH_TOKEN : 'FN-ERP-PUBLISH-2026')
+      }
+    });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const rawList = data.raw_materials || data.insumos || data.catalog || [];
+    if (!Array.isArray(rawList) || !rawList.length) return;
+    if (!Array.isArray(DB.insumos)) DB.insumos = [];
+    const bySku = new Map();
+    DB.insumos.forEach((ex, i) => {
+      const k = String(ex.sku || ex.code || '').trim().toUpperCase();
+      if (k) bySku.set(k, i);
+    });
+    let changed = false;
+    rawList.forEach(raw => {
+      const k = String(raw?.sku || raw?.code || '').trim().toUpperCase();
+      if (!k) return;
+      if (!bySku.has(k)) {
+        DB.insumos.push(normalizeInsumoForERP(raw, null));
+        changed = true;
+      }
+    });
+    if (changed) {
+      populateProductoKitInsumosDatalist();
+      saveDB();
+    }
+  } catch (_e) {}
+}
+
 function populateProductoKitBuilder(p) {
   const chk = document.getElementById('p-es-kit');
   const compRows = document.getElementById('p-kit-comp-rows');
@@ -9579,6 +9621,7 @@ function populateProductoKitBuilder(p) {
   compRows.innerHTML = '';
   insRows.innerHTML = '';
   populateProductoKitInsumosDatalist();
+  syncMissingInsumosForKitsSilent();
   const isKit = Boolean(p && p.es_kit && Array.isArray(p.kit_componentes) && p.kit_componentes.length > 0);
   chk.checked = isKit;
   if (isKit) {
