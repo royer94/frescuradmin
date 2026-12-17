@@ -682,12 +682,24 @@ module.exports = async (req, res) => {
     const isMasterSync = body.mode === 'replace' || body.sync_mode === 'master' || body.replace === true;
     if (isMasterSync) {
       const cleanCatalog = [];
-      const seen = new Set();
+      const seen = new Map();
+      const duplicateSkusResolved = [];
       incomingList.forEach(item => {
         if (!item || !(item.sku || item.code)) return;
-        const key = String(item.sku || item.code).trim().toUpperCase();
-        if (seen.has(key)) return;
-        seen.add(key);
+        let key = String(item.sku || item.code).trim().toUpperCase();
+        const incomingName = String(item.commercial_name || item.name || item.nombre || '').trim();
+        if (seen.has(key)) {
+          const prevName = seen.get(key);
+          // Si es exactamente el mismo insumo repetido, omitir; si tiene OTRO nombre (SKU duplicado en FormuLab), asignarle sufijo único para no perderlo
+          if (prevName.toLowerCase() === incomingName.toLowerCase()) return;
+          let suffix = 2;
+          let uniqueKey = `${key}-${suffix}`;
+          while (seen.has(uniqueKey)) { suffix++; uniqueKey = `${key}-${suffix}`; }
+          duplicateSkusResolved.push({ original_sku: key, assigned_sku: uniqueKey, kept_name: prevName, renamed_name: incomingName });
+          item = { ...item, sku: uniqueKey, code: uniqueKey };
+          key = uniqueKey;
+        }
+        seen.set(key, incomingName);
         cleanCatalog.push(normalizeInsumo(item, null));
       });
       await saveCatalog(cleanCatalog);
@@ -697,6 +709,7 @@ module.exports = async (req, res) => {
         message: `Catálogo de materias primas sincronizado en Modo Maestro desde FormuLab (${cleanCatalog.length} insumos).`,
         mode: 'master_replace',
         total_stored: cleanCatalog.length,
+        duplicate_skus_resolved: duplicateSkusResolved,
         updated_at: new Date().toISOString()
       });
     }
