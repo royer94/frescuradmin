@@ -14499,6 +14499,51 @@ async function initApp() {
     console.warn('[pedidos_web] listener init error:', e.message);
   }
 
+  // ── Listener en tiempo real: catálogo de insumos sincronizado desde FormuLab (insumos/catalogo) ──
+  // Elimina la necesidad de pulsar "Sincronizar desde Servidor API" manualmente en el ERP.
+  if (_currentRole !== 'distribuidor' && typeof _db !== 'undefined' && _db) {
+    let _insumosRealtimeInit = false;
+    try {
+      _db.collection('insumos').doc('catalogo').onSnapshot(doc => {
+        if (!doc.exists) return;
+        const d = doc.data();
+        if (!d || !d.data) return;
+        let rawList = [];
+        try { rawList = typeof d.data === 'string' ? JSON.parse(d.data) : d.data; } catch (e) { return; }
+        if (!Array.isArray(rawList) || !rawList.length) return;
+
+        const existingMap = new Map();
+        (DB.insumos || []).forEach(ex => {
+          const k = String(ex.sku || ex.code || '').trim().toUpperCase();
+          if (k) existingMap.set(k, ex);
+        });
+        const cleanList = [];
+        const seen = new Set();
+        rawList.forEach(item => {
+          if (!item || !(item.sku || item.code)) return;
+          const key = String(item.sku || item.code).trim().toUpperCase();
+          if (seen.has(key)) return;
+          seen.add(key);
+          cleanList.push(normalizeInsumoForERP(item, existingMap.get(key) || null));
+        });
+
+        const prevSig = JSON.stringify((DB.insumos || []).map(x => `${x.sku}|${x.commercial_name}|${x.stock}|${x.last_unit_cost}`));
+        const nextSig = JSON.stringify(cleanList.map(x => `${x.sku}|${x.commercial_name}|${x.stock}|${x.last_unit_cost}`));
+        if (prevSig !== nextSig) {
+          DB.insumos = cleanList;
+          const activePage = document.querySelector('.nav-item.active')?.getAttribute('onclick')?.match(/'(\w+)'/)?.[1] || '';
+          if (activePage === 'insumos') renderInsumos();
+          if (_insumosRealtimeInit) {
+            showAdminToast(`🧪 Catálogo de insumos actualizado en tiempo real (${cleanList.length} materias primas)`);
+          }
+        }
+        _insumosRealtimeInit = true;
+      }, err => console.warn('[onSnapshot insumos/catalogo]', err.message));
+    } catch (e) {
+      console.warn('[insumos] listener init error:', e.message);
+    }
+  }
+
   // Polling de respaldo automático cada 20s para capturar pedidos de Hostinger incluso si Firestore excede cuota
   async function syncHostingerOrders() {
     try {

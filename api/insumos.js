@@ -723,10 +723,20 @@ module.exports = async (req, res) => {
 
     let added = 0;
     let updated = 0;
+    const seenBatch = new Map();
 
     incomingList.forEach(item => {
       if (!item || !(item.sku || item.code)) return;
-      const key = String(item.sku || item.code).trim().toUpperCase();
+      let key = String(item.sku || item.code).trim().toUpperCase();
+      const incomingName = String(item.commercial_name || item.name || item.nombre || '').trim();
+      if (seenBatch.has(key) && seenBatch.get(key).toLowerCase() !== incomingName.toLowerCase()) {
+        let suffix = 2;
+        let uniqueKey = `${key}-${suffix}`;
+        while (seenBatch.has(uniqueKey) || map.has(uniqueKey)) { suffix++; uniqueKey = `${key}-${suffix}`; }
+        item = { ...item, sku: uniqueKey, code: uniqueKey };
+        key = uniqueKey;
+      }
+      seenBatch.set(key, incomingName);
       const existing = map.get(key) || null;
       const normalized = normalizeInsumo(item, existing);
       if (existing) {
