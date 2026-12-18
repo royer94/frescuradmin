@@ -3040,6 +3040,8 @@ const _COL_CONFIG   = _db.collection('config');
 const _COL_INSUMOS  = _db.collection('insumos');
 const _COL_LOTES    = _db.collection('lotes_produccion');
 const _DOC_LEGACY   = _db.collection('admin').doc('db');
+const _ERP_CLIENT_ID = 'TAB-' + Math.random().toString(36).slice(2, 10) + '-' + Date.now().toString(36);
+let _lastCloudRev = 0;
 
 // ── Auto-Migración Inteligente: Migra datos legados hacia colecciones independientes sin pérdida ──
 async function autoMigrateToCollections(source) {
@@ -3133,6 +3135,7 @@ async function loadDB() {
         const rawDoc = snapLegacy.data();
         cloudData = JSON.parse(rawDoc.data);
         cloudDocUpdated = Number(rawDoc.updated || cloudData._updated || 0);
+        _lastCloudRev = Number(rawDoc.rev || cloudDocUpdated || 0);
         console.log('[Firebase] Datos cargados con éxito desde Firestore (admin/db) ✓');
       }
     } catch(eLegacy) {
@@ -3782,6 +3785,8 @@ async function saveDB() {
   _isSavingDB = true;
   DB._updated = Date.now();
   _lastCloudSync = DB._updated;
+  const nextRev = Math.max(_lastCloudRev + 1, DB._updated);
+  _lastCloudRev = nextRev;
   const serialized = JSON.stringify(DB);
   localStorage.setItem('frescura_db', serialized);
   localStorage.setItem('frescura_db_updated', String(DB._updated));
@@ -3793,7 +3798,7 @@ async function saveDB() {
   scheduleStockSyncToWeb();
   try {
     await Promise.race([
-      _DOC_LEGACY.set({ data: serialized, version: DB_VERSION, updated: DB._updated }),
+      _DOC_LEGACY.set({ data: serialized, version: DB_VERSION, updated: DB._updated, rev: nextRev, updated_by: _ERP_CLIENT_ID }),
       new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore saveDB timeout')), 3500))
     ]);
     _COL_CONFIG.doc('general').set({ meta_mensual: DB.meta_mensual || 3000000 }).catch(() => {});
@@ -4228,6 +4233,73 @@ async function verificarRecordatorioComisionesPendientes(showToast = false) {
   }
 }
 
+function getPedidosAtrasadosEnvio() {
+  const hoy = new Date();
+  hoy.setHours(0, 0, 0, 0);
+  const preparando = [];
+  const enviado = [];
+  (DB.ventas || []).forEach(v => {
+    const st = v.estado_envio || 'preparando';
+    if (st === 'entregado' || st === 'cancelado') return;
+    if (!v.fecha || !/^\d{4}-\d{2}-\d{2}/.test(v.fecha)) return;
+    const [y, m, d] = v.fecha.slice(0, 10).split('-').map(Number);
+    const fechaV = new Date(y, m - 1, d);
+    const dias = Math.floor((hoy - fechaV) / 86400000);
+    if (st === 'preparando' && dias >= 2) {
+      preparando.push({ v, dias });
+    } else if (st === 'enviado' && dias >= 5) {
+      enviado.push({ v, dias });
+    }
+  });
+  preparando.sort((a, b) => b.dias - a.dias);
+  enviado.sort((a, b) => b.dias - a.dias);
+  return { preparando, enviado, total: preparando.length + enviado.length };
+}
+
+function abrirModalPedidosAtrasados() {
+  const data = getPedidosAtrasadosEnvio();
+  document.getElementById('modal-atrasados-envio')?.remove();
+  const rows = [...data.preparando, ...data.enviado];
+  const overlay = document.createElement('div');
+  overlay.id = 'modal-atrasados-envio';
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(20,18,15,.55);z-index:10040;display:flex;align-items:center;justify-content:center;padding:16px';
+  overlay.innerHTML = `
+    <div style="background:var(--surface);color:var(--ink);border:1px solid var(--border);border-radius:10px;max-width:680px;width:100%;max-height:82vh;display:flex;flex-direction:column;box-shadow:0 12px 32px rgba(0,0,0,.28)">
+      <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">
+        <span style="font-weight:600;font-size:15px">🚚 Pedidos atrasados en envío (${rows.length})</span>
+        <button class="btn btn-xs btn-secondary" onclick="document.getElementById('modal-atrasados-envio')?.remove()">✕</button>
+      </div>
+      <div style="padding:14px 20px;overflow-y:auto">
+        ${rows.length === 0 ? '<div class="empty"><p>¡Todos los envíos están al día!</p></div>' : `
+          <table>
+            <thead><tr><th>ID</th><th>Fecha</th><th>Cliente</th><th>Estado</th><th>Atraso</th><th></th></tr></thead>
+            <tbody>
+              ${rows.map(({ v, dias }) => {
+                const c = getCliente(v.id_cliente);
+                const st = v.estado_envio || 'preparando';
+                const badge = st === 'preparando'
+                  ? '<span class="badge badge-gold">📦 Preparando</span>'
+                  : '<span class="badge badge-blue">🚚 Enviado</span>';
+                return `<tr>
+                  <td class="text-mono text-sm">${escapeHtml(v.id)}</td>
+                  <td>${escapeHtml(v.fecha)}</td>
+                  <td><div class="fw-600">${escapeHtml(c?.nombre || '—')}</div>${v.numero_guia ? `<div style="font-size:11px;color:var(--ink3)">${escapeHtml(v.transportadora || '')} #${escapeHtml(v.numero_guia)}</div>` : ''}</td>
+                  <td>${badge}</td>
+                  <td><span class="badge badge-red">${dias} día${dias === 1 ? '' : 's'}</span></td>
+                  <td style="white-space:nowrap">
+                    <button class="btn btn-xs btn-secondary" onclick="document.getElementById('modal-atrasados-envio')?.remove();editVenta('${v.id}')" title="Editar venta">✏️</button>
+                    <button class="btn btn-xs btn-primary" onclick="document.getElementById('modal-atrasados-envio')?.remove();cycleEnvio('${v.id}')" title="Avanzar estado de envío">${st === 'preparando' ? '🚚 Enviar' : '✅ Entregado'}</button>
+                  </td>
+                </tr>`;
+              }).join('')}
+            </tbody>
+          </table>`}
+      </div>
+    </div>`;
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+  document.body.appendChild(overlay);
+}
+
 function renderDashboard() {
   const mv = currentMonthVentas();
   const mg = currentMonthGastos();
@@ -4285,6 +4357,16 @@ function renderDashboard() {
     alertsHTML.push(`<div class="alert-strip alert-danger" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
       <span>💸 <strong>Recordatorio de pago de comisiones:</strong> ${diasTxt} y hay <strong>${fmt(alCom.totalPendiente)}</strong> pendientes por pagar a <strong>${alCom.numDistribuidores}</strong> distribuidor${alCom.numDistribuidores === 1 ? '' : 'es'} (${alCom.numPedidos} pedido${alCom.numPedidos === 1 ? '' : 's'} de ${alCom.ym}).</span>
       <button class="btn btn-xs btn-primary" onclick="nav('distribuidores')">Revisar y pagar →</button>
+    </div>`);
+  }
+  const atrasadosEnvio = getPedidosAtrasadosEnvio();
+  if (atrasadosEnvio.total > 0) {
+    const partes = [];
+    if (atrasadosEnvio.preparando.length) partes.push(`<strong>${atrasadosEnvio.preparando.length}</strong> en Preparando (&gt;48h)`);
+    if (atrasadosEnvio.enviado.length) partes.push(`<strong>${atrasadosEnvio.enviado.length}</strong> en Enviado (&gt;5 días)`);
+    alertsHTML.push(`<div class="alert-strip alert-warning" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+      <span>🚚 <strong>Pedidos atrasados en envío:</strong> ${partes.join(' · ')}.</span>
+      <button class="btn btn-xs btn-secondary" onclick="abrirModalPedidosAtrasados()">Ver ${atrasadosEnvio.total} pedido${atrasadosEnvio.total === 1 ? '' : 's'} →</button>
     </div>`);
   }
   const stockBajo = DB.productos.filter(p=>p.stock<=p.stock_min&&p.activo);
@@ -14726,6 +14808,47 @@ async function initApp() {
       }, err => console.warn('[onSnapshot insumos/catalogo]', err.message));
     } catch (e) {
       console.warn('[insumos] listener init error:', e.message);
+    }
+  }
+
+  // ── Listener multi-dispositivo en tiempo real sobre admin/db (evita sobrescritura entre iPhone y PC) ──
+  if (_currentRole !== 'distribuidor' && typeof _DOC_LEGACY !== 'undefined' && _DOC_LEGACY) {
+    let _dbRealtimeInit = false;
+    try {
+      _DOC_LEGACY.onSnapshot(doc => {
+        if (!_dbRealtimeInit) { _dbRealtimeInit = true; return; }
+        if (_isSavingDB || !doc.exists) return;
+        const rawDoc = doc.data();
+        if (!rawDoc || !rawDoc.data) return;
+        if (rawDoc.updated_by && rawDoc.updated_by === _ERP_CLIENT_ID) return;
+        const remoteRev = Number(rawDoc.rev || rawDoc.updated || 0);
+        if (remoteRev <= _lastCloudRev) return;
+        let remoteData = null;
+        try { remoteData = JSON.parse(rawDoc.data); } catch (e) { return; }
+        if (!remoteData || !Array.isArray(remoteData.productos)) return;
+
+        _lastCloudRev = remoteRev;
+        _lastCloudSync = Number(rawDoc.updated || Date.now());
+        DB = remoteData;
+        if (!Array.isArray(DB.muestras)) DB.muestras = [];
+        if (!Array.isArray(DB.devoluciones)) DB.devoluciones = [];
+        if (!Array.isArray(DB.insumos)) DB.insumos = [];
+        if (!Array.isArray(DB.lotes_produccion)) DB.lotes_produccion = [];
+        if (!Array.isArray(DB.archivos_anuales)) DB.archivos_anuales = [];
+        if (typeof initFifoLotesAll === 'function') initFifoLotesAll(DB);
+        if (typeof syncAllKitDerivedStocks === 'function') syncAllKitDerivedStocks();
+        recalcCashbackHistorico();
+        try {
+          localStorage.setItem('frescura_db', rawDoc.data);
+          localStorage.setItem('frescura_db_updated', String(_lastCloudSync));
+        } catch (e) {}
+
+        const activePage = document.querySelector('.nav-item.active')?.getAttribute('onclick')?.match(/'(\w+)'/)?.[1] || 'dashboard';
+        renderPage(activePage);
+        showAdminToast('🔄 Datos actualizados en tiempo real desde otro dispositivo');
+      }, err => console.warn('[onSnapshot admin/db]', err.message));
+    } catch (e) {
+      console.warn('[admin/db] listener init error:', e.message);
     }
   }
 
