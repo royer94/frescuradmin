@@ -1460,6 +1460,45 @@ html, body {
   </div>
 </div>
 
+<!-- MODAL: CAMBIAR MÉTODO DE PAGO DE VENTA -->
+<div class="modal-overlay" id="modal-cambiar-pago">
+  <div class="modal" style="max-width:520px">
+    <div class="modal-header">
+      <span class="modal-title" id="cp-modal-title">💳 Editar Método de Pago</span>
+      <button class="modal-close" onclick="closeModal('modal-cambiar-pago')">✕</button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="cp-venta-id">
+      <div id="cp-venta-info" style="background:var(--bg2);border:1px solid var(--border);border-radius:var(--r);padding:10px 12px;margin-bottom:12px;font-size:12.5px;line-height:1.5"></div>
+      <div class="form-group">
+        <label>Nuevo(s) Método(s) de Pago <span style="font-weight:400;color:var(--ink3)">(selecciona uno o más)</span></label>
+        <div id="cp-pago-checks" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px" onchange="previewCambioPagoGasto()">
+          <label style="display:flex;align-items:center;gap:5px;font-weight:400;cursor:pointer;background:var(--bg2);padding:6px 10px;border-radius:var(--r);border:1px solid var(--border);font-size:12px;margin:0"><input type="checkbox" value="Transferencia Bancaria" style="width:auto;margin:0"> Transferencia Bancaria</label>
+          <label style="display:flex;align-items:center;gap:5px;font-weight:400;cursor:pointer;background:var(--bg2);padding:6px 10px;border-radius:var(--r);border:1px solid var(--border);font-size:12px;margin:0"><input type="checkbox" value="Nequi" style="width:auto;margin:0"> Nequi</label>
+          <label style="display:flex;align-items:center;gap:5px;font-weight:400;cursor:pointer;background:var(--bg2);padding:6px 10px;border-radius:var(--r);border:1px solid var(--border);font-size:12px;margin:0"><input type="checkbox" value="Bre-B" style="width:auto;margin:0"> Bre-B</label>
+          <label style="display:flex;align-items:center;gap:5px;font-weight:400;cursor:pointer;background:var(--bg2);padding:6px 10px;border-radius:var(--r);border:1px solid var(--border);font-size:12px;margin:0"><input type="checkbox" value="Daviplata" style="width:auto;margin:0"> Daviplata</label>
+          <label style="display:flex;align-items:center;gap:5px;font-weight:400;cursor:pointer;background:var(--bg2);padding:6px 10px;border-radius:var(--r);border:1px solid var(--border);font-size:12px;margin:0"><input type="checkbox" value="Efectivo" style="width:auto;margin:0"> Efectivo</label>
+          <label style="display:flex;align-items:center;gap:5px;font-weight:400;cursor:pointer;background:var(--bg2);padding:6px 10px;border-radius:var(--r);border:1px solid var(--border);font-size:12px;margin:0"><input type="checkbox" value="Wompi" style="width:auto;margin:0"> Wompi</label>
+          <label style="display:flex;align-items:center;gap:5px;font-weight:400;cursor:pointer;background:var(--bg2);padding:6px 10px;border-radius:var(--r);border:1px solid var(--border);font-size:12px;margin:0"><input type="checkbox" value="Tarjeta" style="width:auto;margin:0"> Tarjeta</label>
+          <label style="display:flex;align-items:center;gap:5px;font-weight:400;cursor:pointer;background:var(--bg2);padding:6px 10px;border-radius:var(--r);border:1px solid var(--border);font-size:12px;margin:0"><input type="checkbox" value="Cashback" style="width:auto;margin:0"> Cashback</label>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Estado del Pago</label>
+        <select id="cp-estado-pago" onchange="previewCambioPagoGasto()">
+          <option value="confirmado">confirmado</option>
+          <option value="pendiente">pendiente</option>
+        </select>
+      </div>
+      <div id="cp-preview-gasto" style="padding:10px 12px;border-radius:var(--r);font-size:12px;line-height:1.45;margin-top:6px"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="closeModal('modal-cambiar-pago')">Cancelar</button>
+      <button class="btn btn-primary" onclick="guardarCambioPagoVenta()">Guardar Cambio de Pago</button>
+    </div>
+  </div>
+</div>
+
 <!-- MODAL: PRODUCTO -->
 <div class="modal-overlay" id="modal-producto">
   <div class="modal" style="max-width:760px;display:flex;flex-direction:column;max-height:90vh;overflow:hidden">
@@ -2883,7 +2922,33 @@ let _registrarGastoPasarelaVenta = true;
 function ventaUsaPasarelaTarjeta(v) {
   if (!v) return false;
   const mp = String(v.metodo_pago || '').toLowerCase();
-  return mp.includes('wompi') || mp.includes('tarjeta') || mp.includes('pse') || mp.includes('link de pago');
+  return mp.includes('wompi') || mp.includes('tarjeta') || mp.includes('pse') || mp.includes('link de pago') || /\btc\b/.test(mp);
+}
+
+function mapearChecksMetodoPago(containerSelector, metodoPagoStr) {
+  const box = document.querySelector(containerSelector);
+  if (!box) return;
+  const cbs = Array.from(box.querySelectorAll('input[type="checkbox"]'));
+  cbs.forEach(cb => cb.checked = false);
+  const raw = String(metodoPagoStr || "").trim();
+  if (!raw) return;
+  const parts = raw.split(/\s*\+\s*/);
+  parts.forEach(part => {
+    const pLow = part.trim().toLowerCase();
+    if (!pLow) return;
+    const exact = cbs.find(cb => cb.value.toLowerCase() === pLow);
+    if (exact) { exact.checked = true; return; }
+    if (pLow.includes("tarjeta") || pLow.includes("pse") || pLow.includes("link de pago") || pLow.includes("wompi") || /\btc\b/.test(pLow)) {
+      const cW = cbs.find(cb => cb.value === "Wompi"); if (cW) cW.checked = true;
+      const cT = cbs.find(cb => cb.value === "Tarjeta"); if (cT && pLow.includes("tarjeta")) cT.checked = true;
+    }
+    if (pLow.includes("nequi")) { const cN = cbs.find(cb => cb.value === "Nequi"); if (cN) cN.checked = true; }
+    if (pLow.includes("daviplata") && !pLow.includes("nequi o daviplata")) { const cD = cbs.find(cb => cb.value === "Daviplata"); if (cD) cD.checked = true; }
+    if (pLow.includes("bre-b") || pLow.includes("breb")) { const cB = cbs.find(cb => cb.value === "Bre-B"); if (cB) cB.checked = true; }
+    if (pLow.includes("transferencia")) { const cTr = cbs.find(cb => cb.value === "Transferencia Bancaria"); if (cTr) cTr.checked = true; }
+    if (pLow.includes("efectivo")) { const cE = cbs.find(cb => cb.value === "Efectivo"); if (cE) cE.checked = true; }
+    if (pLow.includes("cashback")) { const cC = cbs.find(cb => cb.value === "Cashback"); if (cC) cC.checked = true; }
+  });
 }
 
 function sincronizarGastoPasarela(v) {
@@ -2934,14 +2999,20 @@ function sincronizarGastoPasarela(v) {
     }
   }
 
-  if (idx >= 0) {
-    const removed = DB.gastos.splice(idx, 1)[0];
-    if (removed && typeof syncGastoToFirestore === 'function') {
-      syncGastoToFirestore(removed, true).catch(() => {});
+  let removedCount = 0;
+  for (let gi = DB.gastos.length - 1; gi >= 0; gi--) {
+    const g = DB.gastos[gi];
+    if (g && g.id_venta === v.id && g.categoria === CAT_GASTO_PASARELA) {
+      const removed = DB.gastos.splice(gi, 1)[0];
+      removedCount++;
+      if (removed && typeof syncGastoToFirestore === 'function') {
+        syncGastoToFirestore(removed, true).catch(() => {});
+      }
     }
   }
   v.comision_pasarela = 0;
   delete v.ingreso_neto_pasarela;
+  return removedCount;
 }
 
 // ── Firebase / Firestore Configuration (FASE 1: COLECCIONES MODULARES) ──
@@ -4413,7 +4484,7 @@ function renderVentas() {
       entregado: '<span class="badge badge-green">✅ Entregado</span>',
       cancelado: '<span class="badge badge-red">❌ Cancelado</span>'
     };
-    const pagoBadge = `<span class="badge ${stPago === 'confirmado' ? 'badge-green' : 'badge-gold'}">${stPago}</span>`;
+    const pagoBadge = `<span class="badge ${stPago === 'confirmado' ? 'badge-green' : 'badge-gold'}">${stPago}</span><button type="button" class="badge" onclick="openModalCambiarPago('${v.id}')" title="Clic para cambiar método de pago" style="background:#f3efe8;color:var(--ink);border:1px solid var(--border);cursor:pointer;font-size:10.5px">💳 ${escapeHtml(v.metodo_pago || 'Sin método')}</button>`;
     const distBadge = v.dist_id ? (v.dist_recibido ? '<span style="font-size:10px;background:#e8f0e8;color:#5a7a5c;padding:2px 6px;border-radius:3px">✓ Recibido</span>' : '<span style="font-size:10px;color:var(--ink3);background:var(--bg2);padding:2px 6px;border-radius:3px">En espera</span>') : '';
     const caliBadge = v.origen_stock === 'cali' ? '<span class="badge" style="background:#e8eff5;color:#3a5a7a;font-size:10px">📍 Cali</span>' : '';
 
@@ -4439,6 +4510,7 @@ function renderVentas() {
           </div>
         </div>
         <div class="mrc-actions">
+          <button class="btn btn-xs btn-secondary" onclick="openModalCambiarPago('${v.id}')" title="Cambiar método de pago">💳 Pago</button>
           <button class="btn btn-xs btn-secondary" onclick="editVenta('${v.id}')" title="Editar venta">✏️ Editar</button>
           <button class="btn btn-xs ${{preparando:'btn-gold',enviado:'btn-secondary',entregado:'btn-secondary',cancelado:'btn-danger'}[stEnvio]}" onclick="cycleEnvio('${v.id}')" title="Cambiar estado envío">${envioLabels[stEnvio] || '📦'}</button>
           ${esEntregaPersonal(v) ? `<button class="btn btn-xs btn-gold" onclick="imprimirGuiaEntregaPersonal('${v.id}')" title="Imprimir etiqueta y colilla de entrega personal">🏷️ Guía</button>` : ''}
@@ -4454,7 +4526,7 @@ function renderVentas() {
       <table><thead><tr><th>ID</th><th>Fecha</th><th>Cliente</th><th>Canal</th><th>Venta</th><th>Margen</th><th>Cashback</th><th>Pago</th><th>Recibido</th><th>Envío</th><th></th></tr></thead><tbody>
       ${ventasPage.map(v=>{const c=getCliente(v.id_cliente);const _vn=ventaNeta(v);const m=_vn>0?(_vn-(v.costo_productos||0))/_vn*100:0;const cb=v.cashback_generado||0;
       const caliPill = v.origen_stock === 'cali' ? ' <span class="badge" style="background:#e8eff5;color:#3a5a7a;font-size:10px" title="Descontado de Stock Cali">📍 Cali</span>' : '';
-      return`<tr><td class="text-mono text-sm">${v.id}</td><td>${v.fecha}</td><td>${c?.nombre||'—'}</td><td><span class="badge badge-blue">${v.canal_venta}</span>${caliPill}</td><td class="fw-600">${htmlVentaFila(v)}</td><td class="${m>=50?'color-sage':'color-red'}">${m.toFixed(0)}%</td><td>${cb>0?`<span class="cashback-pill">+${fmt(cb)}</span>`:'—'}</td><td><span class="badge ${v.estado_pago==='confirmado'?'badge-green':'badge-gold'}">${v.estado_pago}</span></td><td>${v.dist_id ? (v.dist_recibido ? '<span style="font-size:11px;background:#e8f0e8;color:#5a7a5c;padding:2px 7px;border-radius:3px">✓ Recibido</span>' : '<span style="font-size:11px;color:var(--ink3)">En espera</span>') : '—'}</td><td>${{preparando:'<span class="badge badge-gold">📦 Preparando</span>',enviado:'<span class="badge badge-blue">🚚 Enviado</span>',entregado:'<span class="badge badge-green">✅ Entregado</span>',cancelado:'<span class="badge badge-red">❌ Cancelado</span>'}[v.estado_envio||'preparando']||'—'}</td><td><div class="inline-actions"><button class="btn btn-xs btn-secondary" onclick="editVenta('${v.id}')" title="Editar venta">✏️</button><button class="btn btn-xs ${{preparando:'btn-gold',enviado:'btn-secondary',entregado:'btn-secondary',cancelado:'btn-danger'}[v.estado_envio||'preparando']}" onclick="cycleEnvio('${v.id}')" title="Cambiar estado envío">${{preparando:'📦',enviado:'🚚',entregado:'✅',cancelado:'❌'}[v.estado_envio||'preparando']}</button>${esEntregaPersonal(v)?`<button class="btn btn-xs btn-gold" onclick="imprimirGuiaEntregaPersonal('${v.id}')" title="Imprimir etiqueta y colilla de entrega personal">🏷️ Guía</button>`:''}${v.estado_pago==='confirmado'?`<button class="btn btn-xs btn-secondary" onclick="generarFactura('${v.id}')" title="Generar comprobante">🧾</button>`:''}<button class="btn btn-xs btn-danger" onclick="deleteVenta('${v.id}')">🗑</button></div></td></tr>`}).join('')}
+      return`<tr><td class="text-mono text-sm">${v.id}</td><td>${v.fecha}</td><td>${c?.nombre||'—'}</td><td><span class="badge badge-blue">${v.canal_venta}</span>${caliPill}</td><td class="fw-600">${htmlVentaFila(v)}</td><td class="${m>=50?'color-sage':'color-red'}">${m.toFixed(0)}%</td><td>${cb>0?`<span class="cashback-pill">+${fmt(cb)}</span>`:'—'}</td><td><span class="badge ${v.estado_pago==='confirmado'?'badge-green':'badge-gold'}">${v.estado_pago}</span><div style="margin-top:3px"><button type="button" onclick="openModalCambiarPago('${v.id}')" title="Clic para editar método de pago" style="background:#faf8f5;border:1px solid var(--border);border-radius:4px;padding:1px 6px;font-size:10.5px;color:var(--ink2);cursor:pointer;text-align:left">💳 ${escapeHtml(v.metodo_pago||'No especificado')} ✎</button></div></td><td>${v.dist_id ? (v.dist_recibido ? '<span style="font-size:11px;background:#e8f0e8;color:#5a7a5c;padding:2px 7px;border-radius:3px">✓ Recibido</span>' : '<span style="font-size:11px;color:var(--ink3)">En espera</span>') : '—'}</td><td>${{preparando:'<span class="badge badge-gold">📦 Preparando</span>',enviado:'<span class="badge badge-blue">🚚 Enviado</span>',entregado:'<span class="badge badge-green">✅ Entregado</span>',cancelado:'<span class="badge badge-red">❌ Cancelado</span>'}[v.estado_envio||'preparando']||'—'}</td><td><div class="inline-actions"><button class="btn btn-xs btn-secondary" onclick="openModalCambiarPago('${v.id}')" title="Cambiar método de pago">💳</button><button class="btn btn-xs btn-secondary" onclick="editVenta('${v.id}')" title="Editar venta">✏️</button><button class="btn btn-xs ${{preparando:'btn-gold',enviado:'btn-secondary',entregado:'btn-secondary',cancelado:'btn-danger'}[v.estado_envio||'preparando']}" onclick="cycleEnvio('${v.id}')" title="Cambiar estado envío">${{preparando:'📦',enviado:'🚚',entregado:'✅',cancelado:'❌'}[v.estado_envio||'preparando']}</button>${esEntregaPersonal(v)?`<button class="btn btn-xs btn-gold" onclick="imprimirGuiaEntregaPersonal('${v.id}')" title="Imprimir etiqueta y colilla de entrega personal">🏷️ Guía</button>`:''}${v.estado_pago==='confirmado'?`<button class="btn btn-xs btn-secondary" onclick="generarFactura('${v.id}')" title="Generar comprobante">🧾</button>`:''}<button class="btn btn-xs btn-danger" onclick="deleteVenta('${v.id}')">🗑</button></div></td></tr>`}).join('')}
       </tbody></table>
     </div>
     <div class="mobile-record-list hide-desktop">
@@ -4582,8 +4654,7 @@ function editVenta(id){
   toggleCamposEnvio();
   cambiarOrigenStockVenta(v.origen_stock === 'cali' ? 'cali' : 'principal');
   _registrarGastoPasarelaVenta = v.registrar_gasto_pasarela !== false;
-  document.querySelectorAll('#v-pago-checks input').forEach(cb=>cb.checked=false);
-  if(v.metodo_pago){v.metodo_pago.split(' + ').forEach(m=>{const cb=document.querySelector('#v-pago-checks input[value="'+m+'"]');if(cb)cb.checked=true;});}
+  mapearChecksMetodoPago('#v-pago-checks', v.metodo_pago);
   const selCli=document.getElementById('v-cliente');
   selCli.value=v.id_cliente||'';
   const _cPrefill = v.id_cliente ? getCliente(v.id_cliente) : null;
@@ -4608,6 +4679,8 @@ function editVenta(id){
         const fueConDescuento = p && d.precio_unitario && d.precio_unitario < p.precio;
         lr.querySelector('.vi-precio-frozen').value = precioHistorico; // congela el precio ya facturado
         const labelNombre = p ? p.nombre : getNombreProductoFallback(d.id_producto, d.nombre_producto);
+        lr.dataset.nombreFrozen = labelNombre || d.nombre_producto || d.id_producto || "Producto";
+        lr.dataset.costoFrozen = String(d.costo_unitario ?? p?.costo ?? 0);
         if(txt) txt.value = labelNombre ? `${labelNombre} (${fmt(precioHistorico)}${fueConDescuento?' 🏷️':''})` : (d.id_producto||'');
       }
     });
@@ -4664,8 +4737,14 @@ function updateVenta(id){
     if(!valid)return;
     const prod=row.querySelector('.vi-prod');const qty=parseInt(row.querySelector('.vi-qty')?.value)||0;
     if(!prod?.value||qty<=0){valid=false;return;}
-    const p=getProducto(prod.value);if(!p)return;
+    const p=getProducto(prod.value);
     const frozen=row.querySelector('.vi-precio-frozen')?.value;
+    if (!p) {
+      const precioHist = parseFloat(frozen) || 0;
+      const costoHist = parseFloat(row.dataset.costoFrozen || "0") || 0;
+      rawRows.push({ p: null, rawId: prod.value, rawNombre: row.dataset.nombreFrozen || row.querySelector(".vi-prod-txt")?.value || prod.value, rawCosto: costoHist, qty, precio: precioHist });
+      return;
+    }
     const precio=(frozen!==''&&frozen!=null)?parseFloat(frozen):precioEnFecha(p, fechaVenta);
     rawRows.push({ p, qty, precio });
   });
@@ -4675,7 +4754,8 @@ function updateVenta(id){
     return;
   }
 
-  const stockCheck = expandKitStockRequirements(rawRows, nuevoOrigen);
+  const stockRows = rawRows.filter(r => r.p);
+  const stockCheck = stockRows.length ? expandKitStockRequirements(stockRows, nuevoOrigen) : { ok: true };
   if (!stockCheck.ok) {
     revertTempStock();
     alert(stockCheck.message);
@@ -4683,11 +4763,18 @@ function updateVenta(id){
   }
 
   const items=[];let totalBruto=0,costoProd=0;
-  rawRows.forEach(({ p, qty, precio }) => {
+  rawRows.forEach(rowItem => {
+    const { p, qty, precio } = rowItem;
+    if (!p) {
+      totalBruto += precio * qty;
+      costoProd += (rowItem.rawCosto || 0) * qty;
+      items.push({id:uid('DET'),id_venta:id,id_producto:rowItem.rawId,nombre_producto:rowItem.rawNombre,cantidad:qty,precio_unitario:precio,costo_unitario:rowItem.rawCosto||0,lotes_consumidos:[],subtotal:precio*qty});
+      return;
+    }
     const res = consumeKitOrProducto(p, qty, nuevoOrigen, { skipInsumoPush: true });
     res.touchedProds.forEach(tp => snapMap.set(tp.id, snapMap.get(tp.id) || {}));
     totalBruto+=precio*qty;costoProd+=res.costoTotal;
-    items.push({id:uid('DET'),id_venta:id,id_producto:p.id,cantidad:qty,precio_unitario:precio,costo_unitario:res.costoUnitarioPromedio,lotes_consumidos:res.desglose,kit_consumo:res.kit_consumo||undefined,subtotal:precio*qty});
+    items.push({id:uid('DET'),id_venta:id,id_producto:p.id,nombre_producto:p.nombre,cantidad:qty,precio_unitario:precio,costo_unitario:res.costoUnitarioPromedio,lotes_consumidos:res.desglose,kit_consumo:res.kit_consumo||undefined,subtotal:precio*qty});
   });
 
   DB.detalle_ventas=DB.detalle_ventas.filter(d=>d.id_venta!==id);
@@ -4798,6 +4885,78 @@ function updateVenta(id){
       labelBtn: '📲 Abrir WhatsApp y confirmar entrega'
     });
   }
+}
+
+function openModalCambiarPago(id) {
+  const v = DB.ventas.find(x => x.id === id);
+  if (!v) return;
+  document.getElementById("cp-venta-id").value = v.id;
+  document.getElementById("cp-modal-title").textContent = "💳 Método de Pago · " + (v.num || v.id);
+  const cli = v.id_cliente ? getCliente(v.id_cliente) : null;
+  const gastoActual = (DB.gastos || []).find(g => g.id_venta === v.id && g.categoria === CAT_GASTO_PASARELA);
+  const comTxt = gastoActual ? `· Gasto pasarela actual: <strong style="color:#9b3a3a">${fmt(gastoActual.monto)}</strong>` : "· Sin gasto de pasarela registrado";
+  document.getElementById("cp-venta-info").innerHTML = `
+    <div><b>Cliente:</b> ${escapeHtml(cli?.nombre || "Sin cliente")} · <b>Total:</b> ${fmt(v.total_pagado || 0)}</div>
+    <div><b>Método actual:</b> ${escapeHtml(v.metodo_pago || "No especificado")} ${comTxt}</div>`;
+  mapearChecksMetodoPago("#cp-pago-checks", v.metodo_pago);
+  document.getElementById("cp-estado-pago").value = v.estado_pago || "confirmado";
+  previewCambioPagoGasto();
+  openModal("modal-cambiar-pago");
+}
+
+function previewCambioPagoGasto() {
+  const vid = document.getElementById("cp-venta-id")?.value;
+  const v = DB.ventas.find(x => x.id === vid);
+  const prevEl = document.getElementById("cp-preview-gasto");
+  if (!v || !prevEl) return;
+  const metodos = Array.from(document.querySelectorAll("#cp-pago-checks input:checked")).map(x => x.value);
+  const nuevoMetodo = metodos.join(" + ") || "No especificado";
+  const nuevoEstado = document.getElementById("cp-estado-pago")?.value || "confirmado";
+  const usaPas = ventaUsaPasarelaTarjeta({ metodo_pago: nuevoMetodo });
+  const gastoActual = (DB.gastos || []).find(g => g.id_venta === v.id && g.categoria === CAT_GASTO_PASARELA);
+  if (usaPas && nuevoEstado === "confirmado" && (v.estado_envio || "preparando") !== "cancelado") {
+    const estCom = Math.round((Number(v.total_pagado) || 0) * PASARELA_TOTAL_PCT);
+    prevEl.style.background = "#e8eff5"; prevEl.style.border = "1px solid #bfd2e2"; prevEl.style.color = "#1e3a5f";
+    prevEl.innerHTML = `💳 Se registrará / mantendrá el gasto de comisión pasarela (3,87%) por <b>${fmt(estCom)}</b> en Gastos.`;
+  } else if (gastoActual) {
+    prevEl.style.background = "#dcfce7"; prevEl.style.border = "1px solid #bbf7d0"; prevEl.style.color = "#166534";
+    prevEl.innerHTML = `✅ Al guardar este método (<b>${escapeHtml(nuevoMetodo)}</b>), se <b>anulará y eliminará automáticamente</b> el gasto de comisión pasarela (<b>${fmt(gastoActual.monto)}</b>) en Gastos.`;
+  } else {
+    prevEl.style.background = "var(--bg2)"; prevEl.style.border = "1px solid var(--border)"; prevEl.style.color = "var(--ink2)";
+    prevEl.innerHTML = `Sin comisión de pasarela (${escapeHtml(nuevoMetodo)}).`;
+  }
+}
+
+function guardarCambioPagoVenta() {
+  const vid = document.getElementById("cp-venta-id")?.value;
+  const v = DB.ventas.find(x => x.id === vid);
+  if (!v) return;
+  const metodos = Array.from(document.querySelectorAll("#cp-pago-checks input:checked")).map(x => x.value);
+  if (!metodos.length) { alert("Selecciona al menos un método de pago."); return; }
+  const nuevoMetodo = metodos.join(" + ");
+  const nuevoEstado = document.getElementById("cp-estado-pago")?.value || "confirmado";
+  const gastoPrev = (DB.gastos || []).find(g => g.id_venta === v.id && g.categoria === CAT_GASTO_PASARELA);
+  const montoPrev = gastoPrev ? Number(gastoPrev.monto) || 0 : 0;
+
+  v.metodo_pago = nuevoMetodo;
+  v.estado_pago = nuevoEstado;
+  v.registrar_gasto_pasarela = ventaUsaPasarelaTarjeta(v);
+  sincronizarGastoPasarela(v);
+  recalcCashbackHistorico();
+  if (v.id_cliente) {
+    const c = getCliente(v.id_cliente);
+    if (c) c.total_historico = DB.ventas.filter(x => x.id_cliente === v.id_cliente && x.estado_pago === "confirmado").reduce((a, x) => a + (x.total_pagado || 0), 0);
+  }
+  saveDB();
+  syncVentaToFirestore(v).catch(e => console.warn("[syncVenta pago]", e.message));
+  if (v.pedido_web_id && typeof _db !== "undefined") {
+    _db.collection("pedidos_web").doc(v.pedido_web_id).update({ medio_pago: nuevoMetodo }).catch(() => {});
+  }
+  closeModal("modal-cambiar-pago");
+  const ap = document.querySelector(".nav-item.active")?.getAttribute("onclick")?.match(/'(\w+)'/)?.[1] || "ventas";
+  renderPage(ap);
+  const msgAnul = (montoPrev > 0 && !ventaUsaPasarelaTarjeta(v)) ? ` · Comisión de ${fmt(montoPrev)} anulada de Gastos ✓` : "";
+  toast(`💳 Pago actualizado a ${nuevoMetodo}${msgAnul}`);
 }
 
 function deleteVenta(id) {
@@ -12894,7 +13053,16 @@ async function renderPedidosWeb() {
           ${p.items_resumen || 'Sin detalle de productos'}
         </td>
         <td>
-          <span style="font-size:11px;background:var(--bg2);padding:2px 6px;border-radius:3px">${p.medio_pago || 'Web'}</span>
+          ${st === "pendiente_confirmacion" ? `<select onchange="cambiarMedioPagoPedidoWeb('${p.id || p.ref}', this.value)" style="font-size:11px;padding:3px 6px;border:1px solid var(--border);border-radius:4px;background:var(--surface);color:var(--ink)">
+            <option value="${escapeHtml(p.medio_pago || "Web")}" selected>${escapeHtml(p.medio_pago || "Web")}</option>
+            <option value="Transferencia Bancaria">Transferencia Bancaria</option>
+            <option value="Nequi">Nequi</option>
+            <option value="Bre-B">Bre-B</option>
+            <option value="Daviplata">Daviplata</option>
+            <option value="Efectivo">Efectivo</option>
+            <option value="Wompi">Wompi</option>
+            <option value="Tarjeta">Tarjeta</option>
+          </select>` : `<span style="font-size:11px;background:var(--bg2);padding:2px 6px;border-radius:3px">${p.medio_pago || 'Web'}</span>`}
         </td>
         <td style="text-align:right;white-space:nowrap">
           <div style="font-weight:700;font-size:13px">${fmt(p.total || p.subtotal || 0)}</div>
@@ -12994,6 +13162,23 @@ async function renderPedidosWeb() {
       ${mobileOrdersHTML}
     </div>
   `;
+}
+
+function cambiarMedioPagoPedidoWeb(pedidoKey, nuevoMedio) {
+  const pedido = (_pedidosWebCache || []).find(x => x.id === pedidoKey || x.ref === pedidoKey);
+  if (!pedido || !nuevoMedio) return;
+  pedido.medio_pago = nuevoMedio;
+  if (pedido.id && typeof _db !== "undefined") {
+    _db.collection("pedidos_web").doc(pedido.id).update({ medio_pago: nuevoMedio }).catch(() => {});
+  }
+  try {
+    fetch("https://www.frescuranaturalcosmeticos.com/api/pedidos.php", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ref: pedido.ref || pedido.id, medio_pago: nuevoMedio })
+    }).catch(() => {});
+  } catch (e) {}
+  toast("💳 Medio de pago del pedido actualizado a " + nuevoMedio);
 }
 
 async function confirmarPedidoWeb(pedidoKey) {
