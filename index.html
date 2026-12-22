@@ -9204,7 +9204,12 @@ async function callGemini(systemPrompt, userMessages) {
   const requestPromise = (_groqQueue = _groqQueue.then(async () => {
     const messages = [];
     if (systemPrompt) messages.push({role:'system', content: systemPrompt});
-    userMessages.forEach(m => messages.push({role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content}));
+    userMessages.forEach(m => {
+      const text = (m?.content !== undefined && m?.content !== null)
+        ? String(m.content)
+        : (Array.isArray(m?.parts) ? m.parts.map(p => p?.text || '').join('\n') : '');
+      messages.push({ role: m?.role === 'assistant' ? 'assistant' : 'user', content: text });
+    });
 
     let attempt = 0;
     while (attempt < 3) {
@@ -9216,9 +9221,9 @@ async function callGemini(systemPrompt, userMessages) {
             'Authorization': 'Bearer ' + GEMINI_API_KEY
           },
           body: JSON.stringify({
-            model: 'llama-3.3-70b-versatile',
+            model: 'openai/gpt-oss-120b',
             messages,
-            max_tokens: 1200,
+            max_tokens: 2048,
             temperature: 0.7
           })
         });
