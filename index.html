@@ -5213,16 +5213,16 @@ function getTrackingUrl(transportadora, guia) {
   const g = encodeURIComponent(guia.trim());
   const t = (transportadora || '').toLowerCase();
   if (t.includes('coordinadora')) {
-    return `https://coordinadora.com/seguimiento/seguimiento-en-linea/?guia=${g}`;
+    return `https://coordinadora.com/rastreo/rastreo-de-guia/detalle-de-rastreo-de-guia/?guia=${g}`;
   }
   if (t.includes('interrapid') || t.includes('inter')) {
-    return `https://interrapidisimo.com/sigue-tu-envio/?guia=${g}`;
+    return `https://siguetuenvio.interrapidisimo.com/`;
   }
   if (t.includes('servientrega')) {
     return `https://www.servientrega.com/wps/portal/rastreo-envio`;
   }
   if (t.includes('envia') || t.includes('envía')) {
-    return `https://enviacolvanes.com/`;
+    return `https://envia.co/`;
   }
   return '';
 }
