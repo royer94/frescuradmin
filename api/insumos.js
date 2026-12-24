@@ -23,7 +23,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const API_TOKEN = 'FN-ERP-PUBLISH-2026';
+const API_TOKEN = process.env.ERP_API_TOKEN || 'FN-ERP-PUBLISH-2026';
 const FIRESTORE_BASE = 'https://firestore.googleapis.com/v1/projects/frescura-admin/databases/(default)/documents';
 const FIRESTORE_DOC_URL = `${FIRESTORE_BASE}/insumos/catalogo`;
 const FIRESTORE_LOTES_URL = `${FIRESTORE_BASE}/insumos/lotes`;
@@ -160,22 +160,25 @@ async function saveCatalog(catalog) {
     fs.writeFileSync(TMP_BACKUP_FILE, JSON.stringify(catalog), 'utf8');
   } catch (e) {}
 
-  try {
-    const payload = {
-      fields: {
-        data: { stringValue: JSON.stringify(catalog) },
-        count: { integerValue: String(catalog.length) },
-        updated_at: { stringValue: new Date().toISOString() }
-      }
-    };
+  const payload = {
+    fields: {
+      data: { stringValue: JSON.stringify(catalog) },
+      count: { integerValue: String(catalog.length) },
+      updated_at: { stringValue: new Date().toISOString() }
+    }
+  };
 
-    await fetch(FIRESTORE_DOC_URL, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-  } catch (err) {
-    console.error('[Vercel API] Error guardando catálogo en Firestore:', err);
+  const resp = await fetch(FIRESTORE_DOC_URL, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    const msg = `Firestore saveCatalog HTTP ${resp.status}: ${errText.slice(0, 200)}`;
+    console.error('[Vercel API]', msg);
+    throw new Error(msg);
   }
 }
 
@@ -219,21 +222,25 @@ async function saveLotes(lotes) {
     fs.writeFileSync(TMP_LOTES_FILE, JSON.stringify(lotes), 'utf8');
   } catch (e) {}
 
-  try {
-    const payload = {
-      fields: {
-        data: { stringValue: JSON.stringify(lotes) },
-        count: { integerValue: String(lotes.length) },
-        updated_at: { stringValue: new Date().toISOString() }
-      }
-    };
-    await fetch(FIRESTORE_LOTES_URL, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-  } catch (err) {
-    console.error('[Vercel API] Error guardando lotes en Firestore:', err);
+  const payload = {
+    fields: {
+      data: { stringValue: JSON.stringify(lotes) },
+      count: { integerValue: String(lotes.length) },
+      updated_at: { stringValue: new Date().toISOString() }
+    }
+  };
+
+  const resp = await fetch(FIRESTORE_LOTES_URL, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    const msg = `Firestore saveLotes HTTP ${resp.status}: ${errText.slice(0, 200)}`;
+    console.error('[Vercel API]', msg);
+    throw new Error(msg);
   }
 }
 
@@ -252,8 +259,17 @@ async function loadAdminDB() {
       if (doc && doc.fields && doc.fields.data && doc.fields.data.stringValue) {
         const dbData = JSON.parse(doc.fields.data.stringValue);
         const version = (doc.fields.version && doc.fields.version.stringValue) || 'frescura_v4_clean';
-        return { dbData, version };
+        const rev = Number(
+          (doc.fields.rev && doc.fields.rev.integerValue) ||
+          (doc.fields.updated && doc.fields.updated.integerValue) ||
+          dbData._updated ||
+          0
+        );
+        return { dbData, version, rev };
       }
+    } else {
+      const errText = await resp.text().catch(() => '');
+      console.warn(`[Vercel API] Error leyendo admin/db en Firestore (HTTP ${resp.status}):`, errText.slice(0, 200));
     }
   } catch (err) {
     console.warn('[Vercel API] Error leyendo admin/db en Firestore:', err.message);
@@ -264,24 +280,30 @@ async function loadAdminDB() {
 /**
  * Guarda el documento maestro del ERP (admin/db) en Firestore
  */
-async function saveAdminDB(dbData, version = 'frescura_v4_clean') {
-  try {
-    const nowMs = Date.now();
-    dbData._updated = nowMs;
-    const payload = {
-      fields: {
-        data: { stringValue: JSON.stringify(dbData) },
-        version: { stringValue: version },
-        updated: { integerValue: String(nowMs) }
-      }
-    };
-    await fetch(FIRESTORE_ADMIN_DB_URL, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-  } catch (err) {
-    console.error('[Vercel API] Error guardando admin/db en Firestore:', err);
+async function saveAdminDB(dbData, version = 'frescura_v4_clean', prevRev = 0) {
+  const nowMs = Date.now();
+  const nextRev = Math.max(Number(prevRev || 0) + 1, nowMs);
+  dbData._updated = nowMs;
+  const payload = {
+    fields: {
+      data: { stringValue: JSON.stringify(dbData) },
+      version: { stringValue: version },
+      updated: { integerValue: String(nowMs) },
+      rev: { integerValue: String(nextRev) },
+      updated_by: { stringValue: 'VERCEL-API' }
+    }
+  };
+  const resp = await fetch(FIRESTORE_ADMIN_DB_URL, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    const msg = `Firestore saveAdminDB HTTP ${resp.status}: ${errText.slice(0, 200)}`;
+    console.error('[Vercel API]', msg);
+    throw new Error(msg);
   }
 }
 
@@ -401,7 +423,7 @@ module.exports = async (req, res) => {
         ok: false,
         success: false,
         error: 'No autorizado',
-        message: 'Token inválido o ausente. Use X-ERP-Token: FN-ERP-PUBLISH-2026 o Authorization: Bearer FN-ERP-PUBLISH-2026'
+        message: 'Token inválido o ausente. Envíe X-ERP-Token o Authorization: Bearer <token>.'
       });
     }
 
@@ -486,7 +508,16 @@ module.exports = async (req, res) => {
         });
 
         updatedCatalog = Array.from(insMap.values());
-        await saveCatalog(updatedCatalog);
+        try {
+          await saveCatalog(updatedCatalog);
+        } catch (err) {
+          return res.status(502).json({
+            ok: false,
+            success: false,
+            error: 'Error al guardar insumos en Firestore',
+            message: err.message
+          });
+        }
       }
 
       // B) Cargar lotes y el documento maestro admin/db en Firestore
@@ -497,6 +528,7 @@ module.exports = async (req, res) => {
 
       const dbData = (adminBundle && adminBundle.dbData) ? adminBundle.dbData : null;
       const dbVersion = (adminBundle && adminBundle.version) ? adminBundle.version : 'frescura_v4_clean';
+      const dbRev = (adminBundle && adminBundle.rev) ? adminBundle.rev : 0;
 
       // Unificar lotes de ambas fuentes para garantizar idempotencia estricta
       const allLotesMap = new Map();
@@ -642,9 +674,18 @@ module.exports = async (req, res) => {
         if (Array.isArray(incomingInsumos) && incomingInsumos.length > 0) {
           dbData.insumos = updatedCatalog;
         }
-        savePromises.push(saveAdminDB(dbData, dbVersion));
+        savePromises.push(saveAdminDB(dbData, dbVersion, dbRev));
       }
-      await Promise.all(savePromises);
+      try {
+        await Promise.all(savePromises);
+      } catch (err) {
+        return res.status(502).json({
+          ok: false,
+          success: false,
+          error: 'Error al persistir lote en Firestore',
+          message: err.message
+        });
+      }
 
       return res.status(200).json({
         ok: true,
@@ -702,7 +743,16 @@ module.exports = async (req, res) => {
         seen.set(key, incomingName);
         cleanCatalog.push(normalizeInsumo(item, null));
       });
-      await saveCatalog(cleanCatalog);
+      try {
+        await saveCatalog(cleanCatalog);
+      } catch (err) {
+        return res.status(502).json({
+          ok: false,
+          success: false,
+          error: 'Error al guardar catálogo maestro en Firestore',
+          message: err.message
+        });
+      }
       return res.status(200).json({
         ok: true,
         success: true,
@@ -749,7 +799,16 @@ module.exports = async (req, res) => {
     });
 
     const newCatalog = Array.from(map.values());
-    await saveCatalog(newCatalog);
+    try {
+      await saveCatalog(newCatalog);
+    } catch (err) {
+      return res.status(502).json({
+        ok: false,
+        success: false,
+        error: 'Error al actualizar catálogo en Firestore',
+        message: err.message
+      });
+    }
 
     return res.status(200).json({
       ok: true,
