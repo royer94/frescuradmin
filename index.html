@@ -3788,8 +3788,12 @@ async function saveDB() {
   const nextRev = Math.max(_lastCloudRev + 1, DB._updated);
   _lastCloudRev = nextRev;
   const serialized = JSON.stringify(DB);
-  localStorage.setItem('frescura_db', serialized);
-  localStorage.setItem('frescura_db_updated', String(DB._updated));
+  try {
+    localStorage.setItem('frescura_db', serialized);
+    localStorage.setItem('frescura_db_updated', String(DB._updated));
+  } catch (e) {
+    console.warn('[localStorage] No se pudo guardar copia local:', e.message);
+  }
   if (!_dbSizeWarned && serialized.length > 780000) {
     _dbSizeWarned = true;
     const kb = Math.round(serialized.length / 1024);
@@ -3799,7 +3803,7 @@ async function saveDB() {
   try {
     await Promise.race([
       _DOC_LEGACY.set({ data: serialized, version: DB_VERSION, updated: DB._updated, rev: nextRev, updated_by: _ERP_CLIENT_ID }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore saveDB timeout')), 3500))
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore saveDB timeout')), 10000))
     ]);
     _COL_CONFIG.doc('general').set({ meta_mensual: DB.meta_mensual || 3000000 }).catch(() => {});
     console.log('[Firebase] Datos guardados con éxito en la nube (Firestore) ✓');
@@ -3828,7 +3832,7 @@ function importData() {
   inp.type = 'file'; inp.accept = '.json';
   inp.onchange = e => {
     const r = new FileReader();
-    r.onload = ev => {
+    r.onload = async ev => {
       try {
         const d = JSON.parse(ev.target.result);
         if (!d.productos) { alert('Archivo inválido'); return; }
@@ -3841,8 +3845,8 @@ function importData() {
         DB.productos.forEach(p => { if (p.tiene_descuento === undefined) p.tiene_descuento = false; });
         if (typeof initFifoLotesAll === 'function') initFifoLotesAll(DB);
         DB.clientes.forEach(c => { if (c.cashback === undefined) c.cashback = (c.puntos||0)*1000; delete c.puntos; });
-        saveDB();
-        localStorage.setItem('frescura_db_version', DB_VERSION);
+        await saveDB();
+        try { localStorage.setItem('frescura_db_version', DB_VERSION); } catch (e) {}
         location.reload();
       } catch(err) { alert('Error al leer el archivo: ' + err.message); }
     };
@@ -14731,7 +14735,15 @@ async function initApp() {
     playOrderSound();
     const n = document.createElement('div');
     n.style.cssText = 'position:fixed;top:80px;right:20px;background:#1e1c18;color:#f5f2ed;padding:14px 20px;border-radius:6px;font-size:13px;z-index:9999;box-shadow:0 4px 20px rgba(0,0,0,.3);border-left:3px solid #5a7a5c;cursor:pointer;max-width:320px';
-    n.innerHTML = '🌐🔔 <strong>Nuevo pedido web de ' + (p.cliente_nombre || 'Cliente') + '</strong><br><span style="font-size:11px;color:#8a847a">' + (p.ref||'') + ' · ' + fmt(p.total||0) + ' · Clic para revisar</span>';
+    const titleEl = document.createElement('strong');
+    titleEl.textContent = 'Nuevo pedido web de ' + (p.cliente_nombre || 'Cliente');
+    const detailEl = document.createElement('span');
+    detailEl.style.cssText = 'font-size:11px;color:#8a847a';
+    detailEl.textContent = (p.ref || '') + ' · ' + fmt(p.total || 0) + ' · Clic para revisar';
+    n.appendChild(document.createTextNode('🌐🔔 '));
+    n.appendChild(titleEl);
+    n.appendChild(document.createElement('br'));
+    n.appendChild(detailEl);
     n.onclick = () => { nav('pedidos_web'); n.remove(); };
     document.body.appendChild(n);
     setTimeout(() => { if (n.parentNode) n.remove(); }, 10000);
