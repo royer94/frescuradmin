@@ -9050,6 +9050,184 @@ function _getTarjetaLeafImg(cb) {
   img.src = '/icon-512.png';
 }
 
+function _drawBalloon(ctx, x, y, rx, ry, color, stringCurve) {
+  ctx.save();
+  // Cuerda curva
+  ctx.strokeStyle = 'rgba(130, 95, 70, 0.48)';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(x, y + ry + 6);
+  ctx.bezierCurveTo(x + stringCurve, y + ry + 65, x - stringCurve * 0.7, y + ry + 130, x + stringCurve * 0.4, y + ry + 195);
+  ctx.stroke();
+
+  // Cuerpo del globo
+  const g = ctx.createRadialGradient(x - rx * 0.3, y - ry * 0.3, rx * 0.12, x, y, Math.max(rx, ry) * 1.15);
+  g.addColorStop(0, '#ffffff');
+  g.addColorStop(0.18, color);
+  g.addColorStop(1, color);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Brillo especular
+  ctx.fillStyle = 'rgba(255,255,255,0.42)';
+  ctx.beginPath();
+  ctx.ellipse(x - rx * 0.32, y - ry * 0.34, rx * 0.16, ry * 0.28, -0.35, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Nudo del globo
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x - 7, y + ry + 7);
+  ctx.lineTo(x + 7, y + ry + 7);
+  ctx.lineTo(x, y + ry - 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function _drawBirthdayCake(ctx, cx, baseY) {
+  ctx.save();
+  // Plato / base dorada
+  ctx.fillStyle = '#d8a657';
+  ctx.beginPath();
+  ctx.ellipse(cx, baseY + 12, 132, 18, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#f3d393';
+  ctx.beginPath();
+  ctx.ellipse(cx, baseY + 7, 122, 12, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Piso inferior de la torta
+  ctx.fillStyle = '#f3b79c';
+  ctx.beginPath();
+  ctx.roundRect(cx - 96, baseY - 58, 192, 64, 14);
+  ctx.fill();
+  // Glaseado crema piso inferior
+  ctx.fillStyle = '#fff9f0';
+  ctx.beginPath();
+  ctx.roundRect(cx - 98, baseY - 62, 196, 24, 12);
+  ctx.fill();
+  for (let dx = -80; dx <= 80; dx += 32) {
+    ctx.beginPath();
+    ctx.arc(cx + dx, baseY - 38, 13, 0, Math.PI);
+    ctx.fill();
+  }
+
+  // Piso superior de la torta
+  ctx.fillStyle = '#e07a5f';
+  ctx.beginPath();
+  ctx.roundRect(cx - 64, baseY - 114, 128, 56, 12);
+  ctx.fill();
+  // Glaseado crema piso superior
+  ctx.fillStyle = '#fffaf2';
+  ctx.beginPath();
+  ctx.roundRect(cx - 66, baseY - 118, 132, 20, 10);
+  ctx.fill();
+  for (let dx = -48; dx <= 48; dx += 24) {
+    ctx.beginPath();
+    ctx.arc(cx + dx, baseY - 98, 10, 0, Math.PI);
+    ctx.fill();
+  }
+
+  // 3 velitas encendidas
+  const candles = [[-32, '#5a8a63'], [0, '#e6b85c'], [32, '#d98296']];
+  candles.forEach(([ox, col]) => {
+    const x = cx + ox;
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.roundRect(x - 5, baseY - 154, 10, 38, 4);
+    ctx.fill();
+    // Halo de luz
+    const glow = ctx.createRadialGradient(x, baseY - 166, 2, x, baseY - 166, 22);
+    glow.addColorStop(0, 'rgba(255, 224, 120, 0.85)');
+    glow.addColorStop(1, 'rgba(255, 200, 80, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(x, baseY - 166, 22, 0, Math.PI * 2);
+    ctx.fill();
+    // Llama
+    ctx.fillStyle = '#ff9f1c';
+    ctx.beginPath();
+    ctx.ellipse(x, baseY - 166, 6, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff5b8';
+    ctx.beginPath();
+    ctx.ellipse(x, baseY - 164, 3, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.restore();
+}
+
+function _drawBotanicalFlower(ctx, x, y, scale, petalColor, centerColor) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  // Hojas de eucalipto detrás
+  ctx.fillStyle = '#6f9674';
+  [[-38, 22, -0.7], [38, 18, 0.6], [-22, -36, -2.2], [26, -34, 2.3]].forEach(([lx, ly, rot]) => {
+    ctx.save();
+    ctx.translate(lx, ly);
+    ctx.rotate(rot);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 26, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  });
+  // 6 pétalos suaves
+  for (let i = 0; i < 6; i++) {
+    ctx.save();
+    ctx.rotate((Math.PI * 2 * i) / 6);
+    ctx.fillStyle = petalColor;
+    ctx.beginPath();
+    ctx.ellipse(0, -24, 17, 26, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  // Centro dorado
+  ctx.fillStyle = centerColor;
+  ctx.beginPath();
+  ctx.arc(0, 0, 12, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function _drawLaurelWreath(ctx, cx, cy, radius, leafColor) {
+  ctx.save();
+  ctx.strokeStyle = leafColor;
+  ctx.lineWidth = 3;
+  // Dos arcos de laurel abrazando el medallón
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, Math.PI * 0.68, Math.PI * 1.32);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, -Math.PI * 0.32, Math.PI * 0.32);
+  ctx.stroke();
+
+  const drawSide = (startAngle, endAngle, dir) => {
+    const steps = 7;
+    for (let i = 0; i <= steps; i++) {
+      const a = startAngle + ((endAngle - startAngle) * i) / steps;
+      const lx = cx + Math.cos(a) * radius;
+      const ly = cy + Math.sin(a) * radius;
+      [0.48, -0.48].forEach(off => {
+        ctx.save();
+        ctx.translate(lx, ly);
+        ctx.rotate(a + Math.PI / 2 * dir + off);
+        ctx.fillStyle = leafColor;
+        ctx.beginPath();
+        ctx.ellipse(0, -14, 7.5, 17, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      });
+    }
+  };
+  drawSide(Math.PI * 0.74, Math.PI * 1.26, 1);
+  drawSide(-Math.PI * 0.26, Math.PI * 0.26, -1);
+  ctx.restore();
+}
+
 function dibujarTarjetaEspecialCanvas() {
   const canvas = document.getElementById('canvas-tarjeta-especial');
   if (!canvas) return;
@@ -9058,116 +9236,301 @@ function dibujarTarjetaEspecialCanvas() {
   canvas.width = W;
   canvas.height = H;
 
-  const t = TARJETAS_WA_TEMPLATES[_tarjetaOcasionActiva] || TARJETAS_WA_TEMPLATES.navidad;
+  const oc = _tarjetaOcasionActiva || 'navidad';
+  const t = TARJETAS_WA_TEMPLATES[oc] || TARJETAS_WA_TEMPLATES.navidad;
   const titulo = document.getElementById('tarj-titulo')?.value ?? t.titulo;
   const subtitulo = document.getElementById('tarj-subtitulo')?.value ?? t.subtitulo;
   const cuerpo = document.getElementById('tarj-cuerpo')?.value ?? t.cuerpo;
   const pie = document.getElementById('tarj-pie')?.value ?? t.pie;
 
-  const bg = ctx.createRadialGradient(W * 0.5, H * 0.38, 80, W * 0.5, H * 0.5, W * 0.78);
-  bg.addColorStop(0, t.bg0);
-  bg.addColorStop(0.55, t.bg1);
-  bg.addColorStop(1, t.bg2);
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, W, H);
+  // ── 1. FONDO Y DECORACIÓN ESPECÍFICA POR OCASIÓN ──
+  if (oc === 'cumpleanos') {
+    const bg = ctx.createRadialGradient(W * 0.5, H * 0.42, 60, W * 0.5, H * 0.5, W * 0.78);
+    bg.addColorStop(0, '#fffcf5');
+    bg.addColorStop(0.6, '#fae9d4');
+    bg.addColorStop(1, '#f0d5b5');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
 
-  // Destellos suaves
-  const stars = [
-    [130, 140, 4.5], [210, 195, 2.5], [950, 145, 4.5], [865, 205, 2.5],
-    [155, 880, 3.5], [925, 890, 3.5], [115, 520, 2.5], [965, 520, 2.5]
-  ];
-  stars.forEach(([sx, sy, sr]) => {
+    // Marco festivo doble en terracota y dorado
+    ctx.strokeStyle = 'rgba(216, 140, 81, 0.55)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(42, 42, W - 84, H - 84);
+    ctx.strokeStyle = 'rgba(216, 140, 81, 0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(58, 58, W - 116, H - 116);
+
+    // Confeti de colores suaves alrededor
+    const confetti = [
+      [250, 120, '#e07a5f', 10, 0.4], [310, 180, '#5a8a63', 8, -0.5], [770, 130, '#e6b85c', 10, 0.7],
+      [830, 195, '#d98296', 9, -0.3], [210, 440, '#e6b85c', 8, 0.5], [875, 430, '#5a8a63', 9, -0.6],
+      [140, 760, '#d98296', 10, 0.3], [935, 745, '#e07a5f', 9, -0.4], [260, 860, '#5a8a63', 8, 0.8],
+      [820, 855, '#e6b85c', 9, -0.7], [380, 105, '#d98296', 7, 0.2], [700, 108, '#5a8a63', 7, -0.2]
+    ];
+    confetti.forEach(([cx, cy, col, sz, rot]) => {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(rot);
+      ctx.fillStyle = col;
+      ctx.globalAlpha = 0.75;
+      ctx.beginPath();
+      ctx.roundRect(-sz, -sz * 0.42, sz * 2, sz * 0.84, 3);
+      ctx.fill();
+      ctx.restore();
+    });
+
+    // Globos flotantes a izquierda y derecha
+    _drawBalloon(ctx, 132, 235, 56, 68, '#e07a5f', 26);
+    _drawBalloon(ctx, 212, 165, 44, 54, '#e6b85c', -22);
+    _drawBalloon(ctx, 112, 340, 40, 48, '#5a8a63', 18);
+
+    _drawBalloon(ctx, 948, 230, 56, 68, '#d98296', -26);
+    _drawBalloon(ctx, 868, 162, 44, 54, '#5a8a63', 22);
+    _drawBalloon(ctx, 968, 338, 40, 48, '#e6b85c', -18);
+
+    // Torta de cumpleaños ilustrada abajo
+    _drawBirthdayCake(ctx, W / 2, 838);
+
+  } else if (oc === 'madre') {
+    const bg = ctx.createRadialGradient(W * 0.5, H * 0.4, 80, W * 0.5, H * 0.5, W * 0.8);
+    bg.addColorStop(0, '#fffaf8');
+    bg.addColorStop(0.55, '#f7e5e0');
+    bg.addColorStop(1, '#ecd0c8');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Marco en arco botánico rosa dorado
     ctx.save();
-    ctx.globalAlpha = 0.72;
-    ctx.fillStyle = t.accent;
+    ctx.strokeStyle = 'rgba(182, 110, 102, 0.58)';
+    ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.globalAlpha = 0.4;
-    ctx.strokeStyle = t.accent;
+    ctx.moveTo(64, H - 64);
+    ctx.lineTo(64, 320);
+    ctx.arc(W / 2, 320, W / 2 - 64, Math.PI, 0, false);
+    ctx.lineTo(W - 64, H - 64);
+    ctx.closePath();
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(182, 110, 102, 0.25)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(sx - sr * 3, sy); ctx.lineTo(sx + sr * 3, sy);
-    ctx.moveTo(sx, sy - sr * 3); ctx.lineTo(sx, sy + sr * 3);
+    ctx.moveTo(82, H - 82);
+    ctx.lineTo(82, 326);
+    ctx.arc(W / 2, 326, W / 2 - 82, Math.PI, 0, false);
+    ctx.lineTo(W - 82, H - 82);
+    ctx.closePath();
     ctx.stroke();
     ctx.restore();
-  });
 
-  // Marco doble ornamental
-  ctx.save();
-  ctx.strokeStyle = t.accent;
-  ctx.globalAlpha = 0.68;
-  ctx.lineWidth = 3;
-  ctx.strokeRect(46, 46, W - 92, H - 92);
-  ctx.globalAlpha = 0.3;
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(64, 64, W - 128, H - 128);
-  ctx.globalAlpha = 0.92;
-  ctx.lineWidth = 3.5;
-  [[64, 64, 1, 1], [W - 64, 64, -1, 1], [64, H - 64, 1, -1], [W - 64, H - 64, -1, -1]].forEach(([cx, cy, dx, dy]) => {
+    // Ramos de flores botánicas en las 4 esquinas
+    _drawBotanicalFlower(ctx, 148, 158, 1.15, '#d98a92', '#f2cf7e');
+    _drawBotanicalFlower(ctx, 232, 110, 0.72, '#ebb4ae', '#f2cf7e');
+    _drawBotanicalFlower(ctx, 932, 158, 1.15, '#d98a92', '#f2cf7e');
+    _drawBotanicalFlower(ctx, 848, 110, 0.72, '#ebb4ae', '#f2cf7e');
+    _drawBotanicalFlower(ctx, 138, 922, 1.05, '#e2a3a6', '#f2cf7e');
+    _drawBotanicalFlower(ctx, 942, 922, 1.05, '#e2a3a6', '#f2cf7e');
+
+  } else if (oc === 'gracias') {
+    const bg = ctx.createRadialGradient(W * 0.5, H * 0.35, 80, W * 0.5, H * 0.5, W * 0.8);
+    bg.addColorStop(0, '#fcfaf4');
+    bg.addColorStop(0.6, '#f1ebdd');
+    bg.addColorStop(1, '#e4dac5');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Marco editorial minimalista en verde salvia y dorado
+    ctx.strokeStyle = 'rgba(90, 122, 92, 0.48)';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(52, 52, W - 104, H - 104);
+    ctx.strokeStyle = 'rgba(180, 144, 72, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(70, 70, W - 140, H - 140);
+
+    // Corona de laurel botánico alrededor del medallón superior
+    _drawLaurelWreath(ctx, W / 2, 194, 128, '#5a7a5c');
+
+    // Pequeño corazón botánico dorado sobre la frase inferior
+    ctx.save();
+    ctx.translate(W / 2, 826);
+    ctx.fillStyle = '#c59c4e';
     ctx.beginPath();
-    ctx.moveTo(cx, cy + dy * 38); ctx.lineTo(cx, cy); ctx.lineTo(cx + dx * 38, cy);
+    ctx.moveTo(0, 14);
+    ctx.bezierCurveTo(-24, -4, -22, -26, 0, -10);
+    ctx.bezierCurveTo(22, -26, 24, -4, 0, 14);
+    ctx.fill();
+    ctx.restore();
+
+  } else if (oc === 'personalizada') {
+    const bg = ctx.createRadialGradient(W * 0.5, H * 0.36, 60, W * 0.5, H * 0.5, W * 0.8);
+    bg.addColorStop(0, '#1c4a41');
+    bg.addColorStop(0.55, '#102f29');
+    bg.addColorStop(1, '#081a17');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Siluetas orgánicas de hojas botánicas en las esquinas inferiores
+    ctx.save();
+    ctx.fillStyle = 'rgba(127, 179, 152, 0.14)';
+    [[-1, 130, 940, -0.5], [-1, 210, 995, -0.2], [1, W - 130, 940, 0.5], [1, W - 210, 995, 0.2]].forEach(([, lx, ly, rot]) => {
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(rot);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 130, 44, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    });
+    ctx.restore();
+
+    // Arco dorado elegante
+    ctx.strokeStyle = 'rgba(226, 196, 124, 0.62)';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(58, H - 58);
+    ctx.lineTo(58, 290);
+    ctx.arc(W / 2, 290, W / 2 - 58, Math.PI, 0, false);
+    ctx.lineTo(W - 58, H - 58);
+    ctx.closePath();
     ctx.stroke();
-  });
-  ctx.restore();
+
+    // Estrellas doradas
+    [[145, 160, 4], [935, 160, 4], [120, 540, 3], [960, 540, 3]].forEach(([sx, sy, sr]) => {
+      ctx.fillStyle = 'rgba(226, 196, 124, 0.78)';
+      ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI * 2); ctx.fill();
+    });
+
+  } else {
+    // 🎄 NAVIDAD (Diseño original elegante en verde bosque y dorado)
+    const bg = ctx.createRadialGradient(W * 0.5, H * 0.38, 80, W * 0.5, H * 0.5, W * 0.78);
+    bg.addColorStop(0, t.bg0);
+    bg.addColorStop(0.55, t.bg1);
+    bg.addColorStop(1, t.bg2);
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    const stars = [
+      [130, 140, 4.5], [210, 195, 2.5], [950, 145, 4.5], [865, 205, 2.5],
+      [155, 880, 3.5], [925, 890, 3.5], [115, 520, 2.5], [965, 520, 2.5]
+    ];
+    stars.forEach(([sx, sy, sr]) => {
+      ctx.save();
+      ctx.globalAlpha = 0.72;
+      ctx.fillStyle = t.accent;
+      ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 0.4;
+      ctx.strokeStyle = t.accent;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(sx - sr * 3, sy); ctx.lineTo(sx + sr * 3, sy);
+      ctx.moveTo(sx, sy - sr * 3); ctx.lineTo(sx, sy + sr * 3);
+      ctx.stroke();
+      ctx.restore();
+    });
+
+    ctx.save();
+    ctx.strokeStyle = t.accent;
+    ctx.globalAlpha = 0.68;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(46, 46, W - 92, H - 92);
+    ctx.globalAlpha = 0.3;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(64, 64, W - 128, H - 128);
+    ctx.globalAlpha = 0.92;
+    ctx.lineWidth = 3.5;
+    [[64, 64, 1, 1], [W - 64, 64, -1, 1], [64, H - 64, 1, -1], [W - 64, H - 64, -1, -1]].forEach(([cx, cy, dx, dy]) => {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + dy * 38); ctx.lineTo(cx, cy); ctx.lineTo(cx + dx * 38, cy);
+      ctx.stroke();
+    });
+    ctx.restore();
+  }
+
+  // ── 2. PALETA DE TEXTO ADAPTADA A FONDOS CLAROS VS OSCUROS ──
+  const stylesByOc = {
+    cumpleanos: {
+      eyebrow: '#b85d3b', line: 'rgba(184, 93, 59, 0.45)', title: '#3b2116', sub: '#c45b39',
+      body: '#4f3629', pillBg: '#e07a5f', pillText: '#fffaf4', url: '#9a5a3a',
+      medR: 80, medY: 178, eyebrowY: 300, titleY: 405, subY: 472, bodyY: 538, pillY: 896
+    },
+    madre: {
+      eyebrow: '#9c4e5c', line: 'rgba(156, 78, 92, 0.4)', title: '#4a1f2d', sub: '#a44b5e',
+      body: '#55323d', pillBg: '#c97b84', pillText: '#fffaf8', url: '#8d4d59',
+      medR: 84, medY: 196, eyebrowY: 332, titleY: 454, subY: 532, bodyY: 620, pillY: 876
+    },
+    gracias: {
+      eyebrow: '#5a7a5c', line: 'rgba(90, 122, 92, 0.42)', title: '#183a24', sub: '#8f6d31',
+      body: '#3c4a3e', pillBg: '#1b472b', pillText: '#f7f3ea', url: '#5a7a5c',
+      medR: 84, medY: 194, eyebrowY: 348, titleY: 462, subY: 538, bodyY: 622, pillY: 876
+    },
+    personalizada: {
+      eyebrow: '#e2c47c', line: 'rgba(226, 196, 124, 0.48)', title: '#fdfaf3', sub: '#ebd191',
+      body: 'rgba(247, 243, 234, 0.93)', pillBg: '#e2c47c', pillText: '#0b1814', url: '#e2c47c',
+      medR: 88, medY: 194, eyebrowY: 338, titleY: 466, subY: 546, bodyY: 634, pillY: 876
+    },
+    navidad: {
+      eyebrow: t.accent, line: 'rgba(229, 198, 125, 0.5)', title: t.titleColor, sub: t.subColor,
+      body: 'rgba(247, 243, 234, 0.93)', pillBg: t.pillBg, pillText: t.pillText, url: t.accent,
+      medR: 90, medY: 194, eyebrowY: 338, titleY: 468, subY: 548, bodyY: 636, pillY: 876
+    }
+  };
+  const st = stylesByOc[oc] || stylesByOc.navidad;
 
   const renderText = () => {
     ctx.textAlign = 'center';
-    ctx.fillStyle = t.accent;
-    ctx.font = '600 22px Outfit, sans-serif';
-    ctx.fillText('FRESCURA NATURAL  ·  COSMÉTICOS ARTESANALES', W / 2, 338);
+    ctx.fillStyle = st.eyebrow;
+    ctx.font = '600 21px Outfit, sans-serif';
+    ctx.fillText('FRESCURA NATURAL  ·  COSMÉTICOS ARTESANALES', W / 2, st.eyebrowY);
 
-    ctx.save();
-    ctx.strokeStyle = t.accent;
-    ctx.globalAlpha = 0.5;
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = st.line;
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(W / 2 - 145, 366); ctx.lineTo(W / 2 + 145, 366);
+    ctx.moveTo(W / 2 - 140, st.eyebrowY + 24);
+    ctx.lineTo(W / 2 + 140, st.eyebrowY + 24);
     ctx.stroke();
-    ctx.restore();
 
-    ctx.fillStyle = t.titleColor;
-    ctx.font = '700 80px "Cormorant Garamond", Georgia, serif';
-    ctx.fillText(titulo, W / 2, 468, W - 180);
+    ctx.fillStyle = st.title;
+    ctx.font = '700 78px "Cormorant Garamond", Georgia, serif';
+    ctx.fillText(titulo, W / 2, st.titleY, W - 210);
 
-    ctx.fillStyle = t.subColor;
-    ctx.font = 'italic 600 60px "Cormorant Garamond", Georgia, serif';
-    ctx.fillText(subtitulo, W / 2, 548, W - 180);
+    ctx.fillStyle = st.sub;
+    ctx.font = 'italic 600 56px "Cormorant Garamond", Georgia, serif';
+    ctx.fillText(subtitulo, W / 2, st.subY, W - 210);
 
-    ctx.fillStyle = 'rgba(247, 243, 234, 0.93)';
-    ctx.font = '400 30px Outfit, sans-serif';
-    const rawLines = String(cuerpo || '').split('\n').slice(0, 6);
-    let ly = 636;
+    ctx.fillStyle = st.body;
+    ctx.font = '400 28px Outfit, sans-serif';
+    const maxBodyLines = oc === 'cumpleanos' ? 4 : 6;
+    const rawLines = String(cuerpo || '').split('\n').slice(0, maxBodyLines);
+    let ly = st.bodyY;
     rawLines.forEach(line => {
-      if (line.trim()) ctx.fillText(line.trim(), W / 2, ly, W - 190);
-      ly += line.trim() ? 45 : 20;
+      if (line.trim()) ctx.fillText(line.trim(), W / 2, ly, W - 210);
+      ly += line.trim() ? 42 : 18;
     });
 
     if (pie.trim()) {
-      const pillW = 590, pillH = 58, pillX = (W - pillW) / 2, pillY = 876;
-      ctx.fillStyle = t.pillBg;
+      const pillW = 580, pillH = 54, pillX = (W - pillW) / 2, pillY = st.pillY;
+      ctx.fillStyle = st.pillBg;
       ctx.beginPath();
-      ctx.roundRect(pillX, pillY, pillW, pillH, 29);
+      ctx.roundRect(pillX, pillY, pillW, pillH, 27);
       ctx.fill();
-      ctx.fillStyle = t.pillText;
+      ctx.fillStyle = st.pillText;
       ctx.font = '600 22px Outfit, sans-serif';
-      ctx.fillText(pie.trim(), W / 2, pillY + 37, pillW - 40);
+      ctx.fillText(pie.trim(), W / 2, pillY + 35, pillW - 40);
     }
 
     ctx.save();
-    ctx.globalAlpha = 0.78;
-    ctx.fillStyle = t.accent;
-    ctx.font = '400 21px Outfit, sans-serif';
-    ctx.fillText('frescuranaturalcosmeticos.com', W / 2, 982);
+    ctx.globalAlpha = 0.82;
+    ctx.fillStyle = st.url;
+    ctx.font = '500 20px Outfit, sans-serif';
+    ctx.fillText('frescuranaturalcosmeticos.com', W / 2, 992);
     ctx.restore();
   };
 
   _getTarjetaLeafImg(img => {
-    const r = 90, cx = W / 2, cy = 194;
+    const r = st.medR, cx = W / 2, cy = st.medY;
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, r + 6, 0, Math.PI * 2);
-    ctx.fillStyle = t.accent;
+    ctx.fillStyle = st.eyebrow;
     ctx.fill();
     if (img) {
       ctx.beginPath();
@@ -9180,15 +9543,14 @@ function dibujarTarjetaEspecialCanvas() {
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#1b4d2e';
-      ctx.font = '600 68px serif';
+      ctx.font = '600 64px serif';
       ctx.textAlign = 'center';
-      ctx.fillText('🌿', cx, cy + 24);
+      ctx.fillText('🌿', cx, cy + 22);
     }
     ctx.restore();
     renderText();
   });
 }
-
 function seleccionarOcasionTarjetaWA(ocasion) {
   _tarjetaOcasionActiva = TARJETAS_WA_TEMPLATES[ocasion] ? ocasion : 'navidad';
   const t = TARJETAS_WA_TEMPLATES[_tarjetaOcasionActiva];
