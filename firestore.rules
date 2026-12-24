@@ -39,13 +39,15 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Insumos, Materias Primas y Lotes de Producción de FormuLab (API Vercel / FormuLab / ERP)
+    // Insumos, Materias Primas y Lotes de Producción de FormuLab
+    // IMPORTANTE: Configurar FIREBASE_SERVICE_ACCOUNT en Vercel (api/insumos.js)
+    // ANTES de publicar estas reglas en Firebase Console.
     match /insumos/{document=**} {
-      allow read, write: if true;
+      allow read, write: if isAdmin();
     }
 
     match /lotes_produccion/{document=**} {
-      allow read, write: if true;
+      allow read, write: if isAdmin();
     }
 
     // ==========================================

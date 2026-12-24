@@ -22,6 +22,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const API_TOKEN = process.env.ERP_API_TOKEN || 'FN-ERP-PUBLISH-2026';
 const FIRESTORE_BASE = 'https://firestore.googleapis.com/v1/projects/frescura-admin/databases/(default)/documents';
@@ -31,6 +32,121 @@ const FIRESTORE_ADMIN_DB_URL = `${FIRESTORE_BASE}/admin/db`;
 
 const TMP_BACKUP_FILE = path.join('/tmp', 'insumos.json');
 const TMP_LOTES_FILE = path.join('/tmp', 'lotes_produccion.json');
+
+// ── Autenticación OAuth2 con Cuenta de Servicio de Firebase (sin dependencias externas) ──
+let _cachedAccessToken = null;
+let _cachedTokenExpiresAt = 0;
+let _inFlightTokenPromise = null;
+let _warnedNoServiceAccount = false;
+
+function base64UrlEncode(input) {
+  return Buffer.from(input)
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+}
+
+function getServiceAccountCreds() {
+  if (process.env.FIREBASE_SERVICE_ACCOUNT) {
+    const parsed = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
+    if (parsed && parsed.client_email && parsed.private_key) {
+      return {
+        client_email: String(parsed.client_email).trim(),
+        private_key: String(parsed.private_key).replace(/\\n/g, '\n')
+      };
+    }
+    throw new Error('FIREBASE_SERVICE_ACCOUNT no contiene client_email y private_key válidos');
+  }
+
+  if (process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY) {
+    return {
+      client_email: String(process.env.FIREBASE_CLIENT_EMAIL).trim(),
+      private_key: String(process.env.FIREBASE_PRIVATE_KEY).replace(/\\n/g, '\n')
+    };
+  }
+
+  return null;
+}
+
+async function getFirestoreAccessToken() {
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (_cachedAccessToken && _cachedTokenExpiresAt - 60 > nowSec) {
+    return _cachedAccessToken;
+  }
+
+  if (_inFlightTokenPromise) {
+    return _inFlightTokenPromise;
+  }
+
+  const creds = getServiceAccountCreds();
+  if (!creds) {
+    if (!_warnedNoServiceAccount) {
+      _warnedNoServiceAccount = true;
+      console.warn('[Vercel API] FIREBASE_SERVICE_ACCOUNT no está configurada; las peticiones a Firestore irán sin autenticar.');
+    }
+    return null;
+  }
+
+  _inFlightTokenPromise = (async () => {
+    const header = base64UrlEncode(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+    const claim = base64UrlEncode(JSON.stringify({
+      iss: creds.client_email,
+      scope: 'https://www.googleapis.com/auth/datastore',
+      aud: 'https://oauth2.googleapis.com/token',
+      iat: nowSec,
+      exp: nowSec + 3600
+    }));
+
+    const signingInput = `${header}.${claim}`;
+    const signer = crypto.createSign('RSA-SHA256');
+    signer.update(signingInput);
+    signer.end();
+    const signature = signer.sign(creds.private_key, 'base64')
+      .replace(/=/g, '')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_');
+
+    const assertion = `${signingInput}.${signature}`;
+    const resp = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        assertion
+      }).toString()
+    });
+
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      throw new Error(`OAuth2 token exchange HTTP ${resp.status}: ${errText.slice(0, 200)}`);
+    }
+
+    const data = await resp.json();
+    if (!data || !data.access_token) {
+      throw new Error('OAuth2 token response no incluyó access_token');
+    }
+
+    _cachedAccessToken = data.access_token;
+    _cachedTokenExpiresAt = nowSec + (Number(data.expires_in) || 3600);
+    return _cachedAccessToken;
+  })();
+
+  try {
+    return await _inFlightTokenPromise;
+  } finally {
+    _inFlightTokenPromise = null;
+  }
+}
+
+async function firestoreFetch(url, options = {}) {
+  const token = await getFirestoreAccessToken();
+  const headers = { ...(options.headers || {}) };
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  return fetch(url, { ...options, headers });
+}
 
 /**
  * Valida el token de autorización (X-ERP-Token, Authorization Bearer, X-FN-Token, body o query)
@@ -125,7 +241,7 @@ function normalizeInsumo(item, existing = null) {
  */
 async function loadCatalog() {
   try {
-    const resp = await fetch(FIRESTORE_DOC_URL, {
+    const resp = await firestoreFetch(FIRESTORE_DOC_URL, {
       method: 'GET',
       headers: { 'Accept': 'application/json' },
       cache: 'no-store'
@@ -168,7 +284,7 @@ async function saveCatalog(catalog) {
     }
   };
 
-  const resp = await fetch(FIRESTORE_DOC_URL, {
+  const resp = await firestoreFetch(FIRESTORE_DOC_URL, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
@@ -187,7 +303,7 @@ async function saveCatalog(catalog) {
  */
 async function loadLotes() {
   try {
-    const resp = await fetch(FIRESTORE_LOTES_URL, {
+    const resp = await firestoreFetch(FIRESTORE_LOTES_URL, {
       method: 'GET',
       headers: { 'Accept': 'application/json' },
       cache: 'no-store'
@@ -230,7 +346,7 @@ async function saveLotes(lotes) {
     }
   };
 
-  const resp = await fetch(FIRESTORE_LOTES_URL, {
+  const resp = await firestoreFetch(FIRESTORE_LOTES_URL, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
@@ -249,7 +365,7 @@ async function saveLotes(lotes) {
  */
 async function loadAdminDB() {
   try {
-    const resp = await fetch(FIRESTORE_ADMIN_DB_URL, {
+    const resp = await firestoreFetch(FIRESTORE_ADMIN_DB_URL, {
       method: 'GET',
       headers: { 'Accept': 'application/json' },
       cache: 'no-store'
@@ -293,7 +409,7 @@ async function saveAdminDB(dbData, version = 'frescura_v4_clean', prevRev = 0) {
       updated_by: { stringValue: 'VERCEL-API' }
     }
   };
-  const resp = await fetch(FIRESTORE_ADMIN_DB_URL, {
+  const resp = await firestoreFetch(FIRESTORE_ADMIN_DB_URL, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
