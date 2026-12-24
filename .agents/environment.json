@@ -1,0 +1,3 @@
+{
+  "install": "node --check api/insumos.js && node -e \"['vercel.json','manifest.json'].forEach(f => JSON.parse(require('fs').readFileSync(f,'utf8')))\""
+}
