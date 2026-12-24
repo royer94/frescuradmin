@@ -1119,9 +1119,15 @@ html, body {
             <option value="bajo">Bajo (&lt;$100.000)</option>
           </select>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn btn-secondary" onclick="openModalNavidadWA()" style="border-color:#25D366;color:#128C7E;font-weight:600" title="Generar tarjeta de Navidad y enviar por WhatsApp a tus clientes">🎄 Tarjeta Navidad WA</button>
-          <button class="btn btn-primary" onclick="openModalCliente()">+ Nuevo Cliente</button>
+        <button class="btn btn-primary" onclick="openModalCliente()">+ Nuevo Cliente</button>
+      </div>
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-body" style="padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+          <div style="min-width:200px;flex:1">
+            <div style="font-weight:600;font-size:14px">🎁 Tarjetas y Mensajes Especiales (WhatsApp)</div>
+            <div id="clientes-tarjetas-sub" style="font-size:12px;color:var(--ink3);margin-top:2px">Diseña y envía tarjetas personalizadas de Cumpleaños, Navidad, Día de la Madre u otras fechas especiales.</div>
+          </div>
+          <button class="btn btn-secondary btn-sm" onclick="openModalTarjetasWA()" style="border-color:#25D366;color:#128C7E;font-weight:600;white-space:nowrap">✨ Crear / Enviar Tarjeta</button>
         </div>
       </div>
       <div class="card"><div class="card-header"><span class="card-title">Base de Clientes</span><span class="text-sm text-muted" id="cashback-total-header"></span></div><div class="table-wrap" id="clientes-table"></div></div>
@@ -1843,7 +1849,10 @@ html, body {
         <div class="form-group"><label>Ciudad / Municipio</label><input type="text" id="c-ciudad"></div>
         <div class="form-group"><label>Canal de Adquisición</label><select id="c-canal"><option>Instagram</option><option>WhatsApp</option><option>Mercado Libre</option><option>Referido</option><option>Feria</option><option>Web</option><option>Distribuidora</option></select></div>
       </div>
-      <div class="form-group"><label>Dirección de envío</label><input type="text" id="c-direccion" placeholder="Calle, barrio, municipio..."></div>
+      <div class="form-row">
+        <div class="form-group"><label>Dirección de envío</label><input type="text" id="c-direccion" placeholder="Calle, barrio, municipio..."></div>
+        <div class="form-group"><label>🎂 Cumpleaños (opcional)</label><input type="date" id="c-cumpleanos"></div>
+      </div>
       <div class="form-group" style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
         <input type="checkbox" id="c-club" style="width:auto">
         <label style="margin:0;cursor:pointer;color:var(--purple);font-weight:600" for="c-club">💜 Miembro del Club Frescura (aplica cashback 5%)</label>
@@ -8900,20 +8909,74 @@ const CLIENTES_PAGE_SIZE = 20;
 function goToClientesPage(p) { _clientesPage = p; renderClientes(); }
 
 // ══════════════════════════════════════════════════════════
-// CAMPAÑA TARJETA DE NAVIDAD Y AÑO NUEVO POR WHATSAPP
+// ESTUDIO DE TARJETAS Y MENSAJES ESPECIALES (WHATSAPP)
 // ══════════════════════════════════════════════════════════
 const NAVIDAD_WA_CARD_URL = 'https://frescuradmin.vercel.app/navidad.html';
-const NAVIDAD_WA_DEFAULT_MSG = `✨🎄 *¡Feliz Navidad y Próspero Año Nuevo, {nombre}!* 🌿✨\n\nEn *Frescura Natural* queremos darte las gracias de corazón por tu confianza, por elegir el cuidado natural y por hacer parte de nuestra familia durante este año. 💚\n\nQue esta Navidad llene tu hogar de paz, salud y momentos inolvidables, y que el Nuevo Año te traiga mucha prosperidad, bienestar y frescura en cada día. 🌟\n\nCon todo nuestro cariño,\n*Equipo Frescura Natural · Cosméticos Artesanales* 🌿\n\n🎁 Mira tu tarjeta aquí:\n${NAVIDAD_WA_CARD_URL}`;
 
-function _getNavidadSentKey() {
-  return 'fn_navidad_wa_enviados_' + new Date().getFullYear();
+const TARJETAS_WA_TEMPLATES = {
+  navidad: {
+    label: '🎄 Navidad y Año Nuevo',
+    bg0: '#1d5232', bg1: '#11351f', bg2: '#071d10',
+    accent: '#e5c67d', titleColor: '#fdfaf3', subColor: '#efd28d', pillBg: '#e0c076', pillText: '#0b2415',
+    titulo: '¡Feliz Navidad',
+    subtitulo: `y Próspero Año ${new Date().getFullYear() + 1}!`,
+    cuerpo: 'Gracias de corazón por tu confianza y por elegir\nel cuidado natural durante este año.\nQue esta temporada llene tu hogar de paz, salud\ny momentos llenos de bienestar.',
+    pie: 'Gracias por ser parte de nuestra familia',
+    waMsg: `✨🎄 *¡Feliz Navidad y Próspero Año Nuevo, {nombre}!* 🌿✨\n\nEn *Frescura Natural* queremos darte las gracias de corazón por tu confianza, por elegir el cuidado natural y por hacer parte de nuestra familia durante este año. 💚\n\nQue esta Navidad llene tu hogar de paz, salud y momentos inolvidables, y que el Nuevo Año te traiga mucha prosperidad, bienestar y frescura en cada día. 🌟\n\nCon todo nuestro cariño,\n*Equipo Frescura Natural · Cosméticos Artesanales* 🌿\n\n🎁 Mira tu tarjeta aquí:\n${NAVIDAD_WA_CARD_URL}`
+  },
+  cumpleanos: {
+    label: '🎂 Feliz Cumpleaños',
+    bg0: '#7c4329', bg1: '#4e2716', bg2: '#291309',
+    accent: '#f0ce86', titleColor: '#fffbf2', subColor: '#f5d896', pillBg: '#efc878', pillText: '#291309',
+    titulo: '¡Feliz Cumpleaños!',
+    subtitulo: 'Celebramos tu vida hoy',
+    cuerpo: 'De parte de toda la familia Frescura Natural\nte deseamos un día maravilloso lleno de amor,\nsalud, alegría y muchísima frescura natural.\n¡Gracias por permitirnos cuidarte!',
+    pie: 'Te deseamos un año lleno de bienestar',
+    waMsg: `🎂✨ *¡Feliz Cumpleaños, {nombre}!* 🌿💛\n\nHoy en *Frescura Natural* celebramos tu vida y queremos desearte un día espectacular lleno de paz, salud y momentos inolvidables.\n\nGracias por ser parte de nuestra familia y confiar en nuestros cosméticos artesanales. ¡Que este nuevo año de vida venga cargado de bendiciones! 🌸✨\n\nCon cariño,\n*Equipo Frescura Natural* 🌿`
+  },
+  madre: {
+    label: '💐 Día de la Madre / Mujer',
+    bg0: '#5e3c4c', bg1: '#3d2430', bg2: '#201119',
+    accent: '#f0c9b0', titleColor: '#fff9f5', subColor: '#f4d3be', pillBg: '#ecc3a8', pillText: '#26131c',
+    titulo: '¡Feliz Día!',
+    subtitulo: 'Eres fuerza, amor y luz',
+    cuerpo: 'Celebramos tu esencia, tu dedicación y todo el\ncariño que regalas cada día.\nMereces momentos de calma, cuidado natural\ny bienestar infinito.',
+    pie: 'Con todo nuestro cariño · Frescura Natural',
+    waMsg: `💐🌿 *¡Feliz Día, {nombre}!* ✨\n\nEn *Frescura Natural* queremos celebrar tu esencia, tu dedicación y toda la luz que entregas cada día. 💖\n\nDeseamos que hoy tengas un momento especial para consentirte y disfrutar de todo el amor que mereces.\n\nUn abrazo gigante,\n*Equipo Frescura Natural · Cosméticos Artesanales* 🌸`
+  },
+  gracias: {
+    label: '💚 Agradecimiento / VIP',
+    bg0: '#2d5a3d', bg1: '#1c3b27', bg2: '#0f2116',
+    accent: '#d8c38a', titleColor: '#faf8f2', subColor: '#e4d3a1', pillBg: '#d8c38a', pillText: '#0f2116',
+    titulo: '¡Muchas Gracias!',
+    subtitulo: 'Por elegir lo natural',
+    cuerpo: 'Tu confianza inspira cada jabón, sérum y\nfórmula artesanal que creamos con tanto cariño.\nGracias por apoyar lo hecho a mano en Colombia\ny cuidar tu piel de forma consciente.',
+    pie: 'Eres parte esencial de Frescura Natural',
+    waMsg: `🌿💚 *¡Hola {nombre}!* ✨\n\nSolo pasábamos a darte las gracias por tu confianza y por elegir el cuidado natural con *Frescura Natural*.\n\nClientes como tú hacen posible que sigamos creando cosmética artesanal hecha con amor. Si necesitas asesoría con tu rutina, aquí estamos siempre para ti. 🌸\n\n*Equipo Frescura Natural* 🌿`
+  },
+  personalizada: {
+    label: '✨ Ocasión Personalizada',
+    bg0: '#24463c', bg1: '#152d26', bg2: '#0b1814',
+    accent: '#e2c47c', titleColor: '#fdfaf3', subColor: '#ebd191', pillBg: '#e2c47c', pillText: '#0b1814',
+    titulo: '¡Un saludo especial!',
+    subtitulo: 'Para ti de Frescura Natural',
+    cuerpo: 'Escribe aquí tu mensaje especial para esta\nocasión. La tarjeta se actualiza en vivo\ncon tus palabras y queda lista para compartir.',
+    pie: 'Frescura Natural · Cosméticos Artesanales',
+    waMsg: `🌿✨ *¡Hola {nombre}!*\n\nTe enviamos un saludo muy especial desde *Frescura Natural*.\n\n*Equipo Frescura Natural* 💚`
+  }
+};
+
+let _tarjetaOcasionActiva = 'navidad';
+
+function _getTarjetaSentKey(ocasion) {
+  return `fn_tarjetas_wa_enviados_${ocasion || _tarjetaOcasionActiva}_${new Date().getFullYear()}`;
 }
-function _getNavidadSentSet() {
-  try { return new Set(JSON.parse(localStorage.getItem(_getNavidadSentKey()) || '[]')); }
+function _getTarjetaSentSet(ocasion) {
+  try { return new Set(JSON.parse(localStorage.getItem(_getTarjetaSentKey(ocasion)) || '[]')); }
   catch (e) { return new Set(); }
 }
-function _saveNavidadSentSet(set) {
-  try { localStorage.setItem(_getNavidadSentKey(), JSON.stringify([...set])); } catch (e) {}
+function _saveTarjetaSentSet(set, ocasion) {
+  try { localStorage.setItem(_getTarjetaSentKey(ocasion), JSON.stringify([...set])); } catch (e) {}
 }
 
 function _normalizarTelCol(tel) {
@@ -8923,67 +8986,105 @@ function _normalizarTelCol(tel) {
   return d;
 }
 
-function getClientesNavidadWA() {
+function getClientesTarjetasWA() {
   const seenTel = new Set();
   const list = [];
   const comprasPorCliente = new Set((DB.ventas || []).filter(v => v.estado_pago === 'confirmado' && v.id_cliente).map(v => v.id_cliente));
+  const hoy = new Date();
+  const hoyMM = String(hoy.getMonth() + 1).padStart(2, '0');
+  const hoyDD = String(hoy.getDate()).padStart(2, '0');
+
   (DB.clientes || []).forEach(c => {
     const tel = _normalizarTelCol(c.telefono);
     if (!tel || seenTel.has(tel)) return;
     seenTel.add(tel);
     const primerNombre = String(c.nombre || '').trim().split(/\s+/)[0] || 'amiga/o';
+    const cump = String(c.cumpleanos || '').trim();
+    const cumpMD = cump.length >= 10 ? cump.slice(5, 10) : '';
     list.push({
       id: c.id || tel,
       nombre: c.nombre || 'Cliente',
       primerNombre,
-      telefonoRaw: c.telefono || tel,
       tel,
       ciudad: c.ciudad || '',
+      cumpleanos: cump,
+      cumpleHoy: cumpMD === `${hoyMM}-${hoyDD}`,
+      cumpleMes: cumpMD.startsWith(hoyMM + '-'),
       tieneCompras: comprasPorCliente.has(c.id) || (Number(c.compras_archivadas) || 0) > 0
     });
   });
   return list.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
 }
 
-function _buildNavidadMsgForClient(c) {
-  const tpl = document.getElementById('nav-wa-msg')?.value || NAVIDAD_WA_DEFAULT_MSG;
+function actualizarBannerCumpleanosClientes() {
+  const subEl = document.getElementById('clientes-tarjetas-sub');
+  if (!subEl) return;
+  const lista = getClientesTarjetasWA();
+  const hoyList = lista.filter(c => c.cumpleHoy);
+  const mesList = lista.filter(c => c.cumpleMes);
+  if (hoyList.length > 0) {
+    subEl.innerHTML = `🎂 <strong style="color:var(--terra)">¡Cumpleaños hoy!</strong> ${hoyList.map(c => escapeHtml(c.nombre)).join(', ')} · Diseña y envía tarjetas por WhatsApp.`;
+  } else if (mesList.length > 0) {
+    subEl.innerHTML = `🎂 <strong>${mesList.length}</strong> cliente${mesList.length === 1 ? '' : 's'} cumplen años este mes · Diseña tarjetas de Cumpleaños, Navidad u otras ocasiones.`;
+  } else {
+    subEl.textContent = 'Diseña y envía tarjetas personalizadas de Cumpleaños, Navidad, Día de la Madre u otras fechas especiales.';
+  }
+}
+
+function _buildTarjetaMsgForClient(c) {
+  const tpl = document.getElementById('tarj-wa-msg')?.value || TARJETAS_WA_TEMPLATES[_tarjetaOcasionActiva]?.waMsg || '';
   return tpl.replace(/\{nombre\}/gi, c.primerNombre || 'amiga/o');
 }
 
-function _buildNavidadWaUrl(c) {
-  const txt = _buildNavidadMsgForClient(c);
-  return `https://api.whatsapp.com/send?phone=${c.tel}&text=${encodeURIComponent(txt)}`;
+function _buildTarjetaWaUrl(c) {
+  return `https://api.whatsapp.com/send?phone=${c.tel}&text=${encodeURIComponent(_buildTarjetaMsgForClient(c))}`;
 }
 
-function dibujarTarjetaNavidadCanvas() {
-  const canvas = document.getElementById('canvas-tarjeta-navidad');
+let _tarjetaLeafImgCache = null;
+function _getTarjetaLeafImg(cb) {
+  if (_tarjetaLeafImgCache && _tarjetaLeafImgCache.complete) { cb(_tarjetaLeafImgCache); return; }
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => { _tarjetaLeafImgCache = img; cb(img); };
+  img.onerror = () => cb(null);
+  img.src = '/icon-512.png';
+}
+
+function dibujarTarjetaEspecialCanvas() {
+  const canvas = document.getElementById('canvas-tarjeta-especial');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
   const W = 1080, H = 1080;
   canvas.width = W;
   canvas.height = H;
 
-  // Fondo degradado verde bosque botánico
+  const t = TARJETAS_WA_TEMPLATES[_tarjetaOcasionActiva] || TARJETAS_WA_TEMPLATES.navidad;
+  const titulo = document.getElementById('tarj-titulo')?.value ?? t.titulo;
+  const subtitulo = document.getElementById('tarj-subtitulo')?.value ?? t.subtitulo;
+  const cuerpo = document.getElementById('tarj-cuerpo')?.value ?? t.cuerpo;
+  const pie = document.getElementById('tarj-pie')?.value ?? t.pie;
+
   const bg = ctx.createRadialGradient(W * 0.5, H * 0.38, 80, W * 0.5, H * 0.5, W * 0.78);
-  bg.addColorStop(0, '#1b4d2e');
-  bg.addColorStop(0.55, '#11341f');
-  bg.addColorStop(1, '#081f12');
+  bg.addColorStop(0, t.bg0);
+  bg.addColorStop(0.55, t.bg1);
+  bg.addColorStop(1, t.bg2);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  // Destellos dorados suaves decorativos
+  // Destellos suaves
   const stars = [
-    [130, 140, 4], [210, 195, 2.5], [930, 150, 4], [860, 210, 2.5],
-    [155, 880, 3], [920, 890, 3.5], [115, 520, 2.5], [965, 520, 2.5],
-    [280, 115, 2], [800, 120, 2], [320, 945, 2], [760, 945, 2]
+    [130, 140, 4.5], [210, 195, 2.5], [950, 145, 4.5], [865, 205, 2.5],
+    [155, 880, 3.5], [925, 890, 3.5], [115, 520, 2.5], [965, 520, 2.5]
   ];
   stars.forEach(([sx, sy, sr]) => {
     ctx.save();
-    ctx.fillStyle = 'rgba(232, 202, 134, 0.72)';
+    ctx.globalAlpha = 0.72;
+    ctx.fillStyle = t.accent;
     ctx.beginPath();
     ctx.arc(sx, sy, sr, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(232, 202, 134, 0.45)';
+    ctx.globalAlpha = 0.4;
+    ctx.strokeStyle = t.accent;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(sx - sr * 3, sy); ctx.lineTo(sx + sr * 3, sy);
@@ -8992,129 +9093,124 @@ function dibujarTarjetaNavidadCanvas() {
     ctx.restore();
   });
 
-  // Marco doble dorado elegante
-  ctx.strokeStyle = 'rgba(218, 184, 112, 0.65)';
+  // Marco doble ornamental
+  ctx.save();
+  ctx.strokeStyle = t.accent;
+  ctx.globalAlpha = 0.68;
   ctx.lineWidth = 3;
   ctx.strokeRect(46, 46, W - 92, H - 92);
-  ctx.strokeStyle = 'rgba(218, 184, 112, 0.28)';
+  ctx.globalAlpha = 0.3;
   ctx.lineWidth = 1.5;
   ctx.strokeRect(64, 64, W - 128, H - 128);
-
-  // Esquinas ornamentales
-  const corners = [[64, 64, 1, 1], [W - 64, 64, -1, 1], [64, H - 64, 1, -1], [W - 64, H - 64, -1, -1]];
-  ctx.strokeStyle = '#e5c67d';
-  ctx.lineWidth = 3;
-  corners.forEach(([cx, cy, dx, dy]) => {
+  ctx.globalAlpha = 0.92;
+  ctx.lineWidth = 3.5;
+  [[64, 64, 1, 1], [W - 64, 64, -1, 1], [64, H - 64, 1, -1], [W - 64, H - 64, -1, -1]].forEach(([cx, cy, dx, dy]) => {
     ctx.beginPath();
-    ctx.moveTo(cx, cy + dy * 36);
-    ctx.lineTo(cx, cy);
-    ctx.lineTo(cx + dx * 36, cy);
+    ctx.moveTo(cx, cy + dy * 38); ctx.lineTo(cx, cy); ctx.lineTo(cx + dx * 38, cy);
     ctx.stroke();
   });
+  ctx.restore();
 
-  const drawTextAndBadge = () => {
-    const nextYear = new Date().getFullYear() + 1;
-
-    // Eyebrow marca
+  const renderText = () => {
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#e5c67d';
+    ctx.fillStyle = t.accent;
     ctx.font = '600 22px Outfit, sans-serif';
-    ctx.fillText('FRESCURA NATURAL  ·  COSMÉTICOS ARTESANALES', W / 2, 345);
+    ctx.fillText('FRESCURA NATURAL  ·  COSMÉTICOS ARTESANALES', W / 2, 338);
 
-    // Línea divisora dorada
-    ctx.strokeStyle = 'rgba(229, 198, 125, 0.5)';
+    ctx.save();
+    ctx.strokeStyle = t.accent;
+    ctx.globalAlpha = 0.5;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(W / 2 - 140, 372);
-    ctx.lineTo(W / 2 + 140, 372);
+    ctx.moveTo(W / 2 - 145, 366); ctx.lineTo(W / 2 + 145, 366);
     ctx.stroke();
+    ctx.restore();
 
-    // Titular principal
-    ctx.fillStyle = '#fdfaf3';
-    ctx.font = '700 84px "Cormorant Garamond", Georgia, serif';
-    ctx.fillText('¡Feliz Navidad', W / 2, 475);
-    ctx.fillStyle = '#efd28d';
-    ctx.font = '600 68px "Cormorant Garamond", Georgia, serif';
-    ctx.fillText(`y Próspero Año ${nextYear}!`, W / 2, 558);
+    ctx.fillStyle = t.titleColor;
+    ctx.font = '700 80px "Cormorant Garamond", Georgia, serif';
+    ctx.fillText(titulo, W / 2, 468, W - 180);
 
-    // Mensaje de agradecimiento
-    ctx.fillStyle = 'rgba(247, 243, 234, 0.92)';
+    ctx.fillStyle = t.subColor;
+    ctx.font = 'italic 600 60px "Cormorant Garamond", Georgia, serif';
+    ctx.fillText(subtitulo, W / 2, 548, W - 180);
+
+    ctx.fillStyle = 'rgba(247, 243, 234, 0.93)';
     ctx.font = '400 30px Outfit, sans-serif';
-    const lines = [
-      'Gracias de corazón por tu confianza y por elegir',
-      'el cuidado natural durante este año.',
-      '',
-      'Que esta temporada llene tu hogar de paz, salud,',
-      'amor y momentos llenos de bienestar.'
-    ];
-    let ly = 648;
-    lines.forEach(line => {
-      if (line) ctx.fillText(line, W / 2, ly);
-      ly += line ? 44 : 20;
+    const rawLines = String(cuerpo || '').split('\n').slice(0, 6);
+    let ly = 636;
+    rawLines.forEach(line => {
+      if (line.trim()) ctx.fillText(line.trim(), W / 2, ly, W - 190);
+      ly += line.trim() ? 45 : 20;
     });
 
-    // Pastilla inferior dorada
-    const pillW = 470, pillH = 56, pillX = (W - pillW) / 2, pillY = 885;
-    ctx.fillStyle = 'rgba(229, 198, 125, 0.14)';
-    ctx.strokeStyle = 'rgba(229, 198, 125, 0.65)';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.roundRect(pillX, pillY, pillW, pillH, 28);
-    ctx.fill();
-    ctx.stroke();
+    if (pie.trim()) {
+      const pillW = 590, pillH = 58, pillX = (W - pillW) / 2, pillY = 876;
+      ctx.fillStyle = t.pillBg;
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, 29);
+      ctx.fill();
+      ctx.fillStyle = t.pillText;
+      ctx.font = '600 22px Outfit, sans-serif';
+      ctx.fillText(pie.trim(), W / 2, pillY + 37, pillW - 40);
+    }
 
-    ctx.fillStyle = '#f3dca0';
-    ctx.font = '500 22px Outfit, sans-serif';
-    ctx.fillText('🌿  Gracias por ser parte de nuestra familia  ✨', W / 2, pillY + 36);
-
-    ctx.fillStyle = 'rgba(229, 198, 125, 0.72)';
-    ctx.font = '400 20px Outfit, sans-serif';
-    ctx.fillText('frescuranaturalcosmeticos.com', W / 2, 990);
+    ctx.save();
+    ctx.globalAlpha = 0.78;
+    ctx.fillStyle = t.accent;
+    ctx.font = '400 21px Outfit, sans-serif';
+    ctx.fillText('frescuranaturalcosmeticos.com', W / 2, 982);
+    ctx.restore();
   };
 
-  // Medallón circular superior con el logo real (o la hoja PWA)
-  const logoSrc = '/icon-512.png';
-  const img = new Image();
-  img.crossOrigin = 'anonymous';
-  img.onload = () => {
+  _getTarjetaLeafImg(img => {
+    const r = 90, cx = W / 2, cy = 194;
     ctx.save();
-    const r = 92, cx = W / 2, cy = 200;
     ctx.beginPath();
     ctx.arc(cx, cy, r + 6, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(229, 198, 125, 0.85)';
+    ctx.fillStyle = t.accent;
     ctx.fill();
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.clip();
-    ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2);
+    if (img) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2);
+    } else {
+      ctx.fillStyle = '#f7f4ed';
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1b4d2e';
+      ctx.font = '600 68px serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('🌿', cx, cy + 24);
+    }
     ctx.restore();
-    drawTextAndBadge();
-  };
-  img.onerror = () => {
-    ctx.save();
-    ctx.fillStyle = '#f7f4ed';
-    ctx.beginPath();
-    ctx.arc(W / 2, 200, 88, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#1b4d2e';
-    ctx.font = '600 72px serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('🌿', W / 2, 224);
-    ctx.restore();
-    drawTextAndBadge();
-  };
-  img.src = logoSrc;
+    renderText();
+  });
 }
 
-async function _getTarjetaNavidadBlob() {
-  const canvas = document.getElementById('canvas-tarjeta-navidad');
+function seleccionarOcasionTarjetaWA(ocasion) {
+  _tarjetaOcasionActiva = TARJETAS_WA_TEMPLATES[ocasion] ? ocasion : 'navidad';
+  const t = TARJETAS_WA_TEMPLATES[_tarjetaOcasionActiva];
+  const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
+  setVal('tarj-titulo', t.titulo);
+  setVal('tarj-subtitulo', t.subtitulo);
+  setVal('tarj-cuerpo', t.cuerpo);
+  setVal('tarj-pie', t.pie);
+  setVal('tarj-wa-msg', t.waMsg);
+  dibujarTarjetaEspecialCanvas();
+  renderListaTarjetasWA();
+}
+
+async function _getTarjetaEspecialBlob() {
+  const canvas = document.getElementById('canvas-tarjeta-especial');
   if (!canvas) return null;
   return new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
 }
 
-async function copiarTarjetaNavidadImagen(silent = false) {
+async function copiarTarjetaEspecialImagen(silent = false) {
   try {
-    const blob = await _getTarjetaNavidadBlob();
+    const blob = await _getTarjetaEspecialBlob();
     if (!blob || !navigator.clipboard || typeof ClipboardItem === 'undefined') {
       if (!silent) showAdminToast('ℹ️ Tu navegador no permite copiar imágenes; usa "Descargar PNG".');
       return false;
@@ -9128,100 +9224,69 @@ async function copiarTarjetaNavidadImagen(silent = false) {
   }
 }
 
-async function descargarTarjetaNavidadImagen() {
-  const blob = await _getTarjetaNavidadBlob();
+async function descargarTarjetaEspecialImagen() {
+  const blob = await _getTarjetaEspecialBlob();
   if (!blob) return;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `tarjeta-navidad-frescura-natural-${new Date().getFullYear()}.png`;
+  a.download = `tarjeta-${_tarjetaOcasionActiva}-frescura-natural-${today()}.png`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1500);
   showAdminToast('✓ Tarjeta descargada en PNG (1080×1080)');
 }
 
-async function compartirTarjetaNavidadMovil() {
+async function compartirTarjetaEspecialMovil() {
   try {
-    const blob = await _getTarjetaNavidadBlob();
+    const blob = await _getTarjetaEspecialBlob();
     if (!blob) return;
-    const file = new File([blob], `tarjeta-navidad-frescura-natural.png`, { type: 'image/png' });
+    const file = new File([blob], `tarjeta-${_tarjetaOcasionActiva}-frescura-natural.png`, { type: 'image/png' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       await navigator.share({
         files: [file],
-        title: 'Feliz Navidad · Frescura Natural',
-        text: (document.getElementById('nav-wa-msg')?.value || NAVIDAD_WA_DEFAULT_MSG).replace(/\{nombre\}/gi, 'amiga/o')
+        title: `${TARJETAS_WA_TEMPLATES[_tarjetaOcasionActiva]?.label || 'Tarjeta'} · Frescura Natural`,
+        text: (document.getElementById('tarj-wa-msg')?.value || '').replace(/\{nombre\}/gi, 'amiga/o')
       });
     } else {
-      await descargarTarjetaNavidadImagen();
+      await descargarTarjetaEspecialImagen();
     }
   } catch (e) {
-    if (e.name !== 'AbortError') showAdminToast('ℹ️ Usa "Descargar PNG" o "Copiar Tarjeta".');
+    if (e.name !== 'AbortError') showAdminToast('ℹ️ Usa "Descargar PNG" o "Copiar Imagen".');
   }
 }
 
-function toggleNavidadEnviado(tel) {
-  const sent = _getNavidadSentSet();
+function toggleTarjetaEnviado(tel) {
+  const sent = _getTarjetaSentSet();
   if (sent.has(tel)) sent.delete(tel); else sent.add(tel);
-  _saveNavidadSentSet(sent);
-  renderListaNavidadWA();
+  _saveTarjetaSentSet(sent);
+  renderListaTarjetasWA();
 }
 
-function marcarNavidadYabrir(tel) {
-  copiarTarjetaNavidadImagen(true);
-  const sent = _getNavidadSentSet();
+function marcarTarjetaYabrir(tel) {
+  copiarTarjetaEspecialImagen(true);
+  const sent = _getTarjetaSentSet();
   sent.add(tel);
-  _saveNavidadSentSet(sent);
-  setTimeout(renderListaNavidadWA, 150);
+  _saveTarjetaSentSet(sent);
+  setTimeout(renderListaTarjetasWA, 150);
 }
 
-async function enviarSiguienteNavidadWA() {
-  const all = _getClientesNavidadFiltrados(true);
-  const sent = _getNavidadSentSet();
+async function enviarSiguienteTarjetaWA() {
+  const all = _getClientesTarjetasFiltrados(true);
+  const sent = _getTarjetaSentSet();
   const next = all.find(c => !sent.has(c.tel));
   if (!next) {
-    showAdminToast('🎉 ¡Ya enviaste la tarjeta a todos los clientes filtrados!');
+    showAdminToast('🎉 ¡Ya enviaste esta tarjeta a todos los clientes filtrados!');
     return;
   }
-  await copiarTarjetaNavidadImagen(true);
+  await copiarTarjetaEspecialImagen(true);
   sent.add(next.tel);
-  _saveNavidadSentSet(sent);
-  renderListaNavidadWA();
-  abrirWhatsAppUrl(_buildNavidadWaUrl(next));
-  showAdminToast(`🎄 Abriendo WhatsApp para ${next.nombre} (tarjeta copiada para pegar con Ctrl+V)`, 4500);
+  _saveTarjetaSentSet(sent);
+  renderListaTarjetasWA();
+  abrirWhatsAppUrl(_buildTarjetaWaUrl(next));
+  showAdminToast(`📲 Abriendo WhatsApp para ${next.nombre} (tarjeta copiada para pegar con Ctrl+V)`, 4500);
 }
 
-function enviarLoteNavidadWA(cantidad = 5) {
-  const all = _getClientesNavidadFiltrados(true);
-  const sent = _getNavidadSentSet();
-  const lote = all.filter(c => !sent.has(c.tel)).slice(0, cantidad);
-  if (!lote.length) {
-    showAdminToast('🎉 ¡Ya no quedan clientes pendientes en este filtro!');
-    return;
-  }
-  copiarTarjetaNavidadImagen(true);
-  let abiertos = 0;
-  let bloqueados = 0;
-  lote.forEach(c => {
-    const win = window.open(_buildNavidadWaUrl(c), '_blank', 'noopener');
-    if (win) {
-      sent.add(c.tel);
-      abiertos++;
-    } else {
-      bloqueados++;
-    }
-  });
-  if (abiertos > 0) {
-    _saveNavidadSentSet(sent);
-    renderListaNavidadWA();
-  }
-  if (bloqueados > 0) {
-    showAdminToast(`⚠️ Se abrieron ${abiertos} chat(s) y el navegador bloqueó ${bloqueados}. Permite ventanas emergentes (pop-ups) para este sitio en la barra de direcciones.`, 8000);
-  } else {
-    showAdminToast(`⚡ Lote de ${abiertos} chats abierto. En cada pestaña espera 1s la vista previa y presiona Enter → Ctrl+W.`, 6000);
-  }
-}
-
-function exportarContactosNavidadVCF() {
-  const list = _getClientesNavidadFiltrados(false);
+function exportarContactosTarjetasVCF() {
+  const list = _getClientesTarjetasFiltrados(false);
   if (!list.length) { showAdminToast('ℹ️ No hay clientes con teléfono válido en este filtro.'); return; }
   const escVcf = s => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, ' ');
   const cards = list.map(c => {
@@ -9236,6 +9301,7 @@ function exportarContactosNavidadVCF() {
       'ORG:Cliente Frescura Natural'
     ];
     if (city) lines.push(`ADR;TYPE=HOME:;;;${city};;;Colombia`);
+    if (c.cumpleanos) lines.push(`BDAY:${c.cumpleanos}`);
     lines.push('NOTE:Cliente importado desde Frescura Natural ERP');
     lines.push('END:VCARD');
     return lines.join('\r\n');
@@ -9244,80 +9310,83 @@ function exportarContactosNavidadVCF() {
   const blob = new Blob([cards], { type: 'text/vcard;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `clientes-frescura-natural-${new Date().getFullYear()}.vcf`;
+  a.download = `clientes-frescura-natural-${today()}.vcf`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-  showAdminToast(`📇 Descargados ${list.length} contactos (.vcf). Ábrelo en tu celular para guardarlos y crear tu Lista de Difusión.`, 6000);
+  showAdminToast(`📇 Descargados ${list.length} contactos (.vcf) para tu agenda y Lista de Difusión.`, 5500);
 }
 
-function exportarClientesNavidadCSV() {
-  const list = getClientesNavidadWA();
-  const sent = _getNavidadSentSet();
+function exportarClientesTarjetasCSV() {
+  const list = _getClientesTarjetasFiltrados(false);
+  const sent = _getTarjetaSentSet();
   if (!list.length) { showAdminToast('ℹ️ No hay clientes con teléfono válido.'); return; }
-  const headers = ['Nombre', 'Teléfono', 'Ciudad', 'Estado Envío', 'Enlace WhatsApp Personalizado'];
-  const rows = list.map(c => [c.nombre, c.tel, c.ciudad, sent.has(c.tel) ? 'Enviado' : 'Pendiente', _buildNavidadWaUrl(c)]);
-  downloadCSV(`campana-navidad-whatsapp-${new Date().getFullYear()}.csv`, headers, rows);
-  showAdminToast(`✓ Exportados ${list.length} clientes con enlace directo de WhatsApp`);
+  const headers = ['Nombre', 'Teléfono', 'Ciudad', 'Cumpleaños', 'Estado Envío', 'Enlace WhatsApp'];
+  const rows = list.map(c => [c.nombre, c.tel, c.ciudad, c.cumpleanos || '', sent.has(c.tel) ? 'Enviado' : 'Pendiente', _buildTarjetaWaUrl(c)]);
+  downloadCSV(`tarjetas-${_tarjetaOcasionActiva}-${today()}.csv`, headers, rows);
+  showAdminToast(`✓ Exportados ${list.length} clientes a CSV`);
 }
 
-function reiniciarEnviadosNavidadWA() {
-  if (!confirm('¿Reiniciar el registro de clientes marcados como "Enviado" para empezar de nuevo?')) return;
-  localStorage.removeItem(_getNavidadSentKey());
-  renderListaNavidadWA();
+function reiniciarEnviadosTarjetasWA() {
+  const lbl = TARJETAS_WA_TEMPLATES[_tarjetaOcasionActiva]?.label || _tarjetaOcasionActiva;
+  if (!confirm(`¿Reiniciar las marcas de "Enviado" para la ocasión ${lbl}?`)) return;
+  localStorage.removeItem(_getTarjetaSentKey());
+  renderListaTarjetasWA();
   showAdminToast('✓ Lista de envíos reiniciada');
 }
 
-function _getClientesNavidadFiltrados(soloPendientesCheck = false) {
-  const q = (document.getElementById('nav-wa-search')?.value || '').toLowerCase().trim();
-  const estado = document.getElementById('nav-wa-estado')?.value || 'todos';
-  const soloCompras = document.getElementById('nav-wa-solo-compras')?.checked || false;
-  const sent = _getNavidadSentSet();
-  return getClientesNavidadWA().filter(c => {
+function _getClientesTarjetasFiltrados(ignorarEstado = false) {
+  const q = (document.getElementById('tarj-wa-search')?.value || '').toLowerCase().trim();
+  const estado = document.getElementById('tarj-wa-estado')?.value || 'pendientes';
+  const soloCompras = document.getElementById('tarj-wa-solo-compras')?.checked || false;
+  const sent = _getTarjetaSentSet();
+  return getClientesTarjetasWA().filter(c => {
     if (soloCompras && !c.tieneCompras) return false;
     if (q && !c.nombre.toLowerCase().includes(q) && !c.tel.includes(q) && !c.ciudad.toLowerCase().includes(q)) return false;
-    if (!soloPendientesCheck) {
+    if (!ignorarEstado) {
       if (estado === 'pendientes' && sent.has(c.tel)) return false;
       if (estado === 'enviados' && !sent.has(c.tel)) return false;
+      if (estado === 'cumple_mes' && !c.cumpleMes) return false;
     }
     return true;
   });
 }
 
-function renderListaNavidadWA() {
-  const listEl = document.getElementById('nav-wa-list');
-  const progEl = document.getElementById('nav-wa-progress');
+function renderListaTarjetasWA() {
+  const listEl = document.getElementById('tarj-wa-list');
+  const progEl = document.getElementById('tarj-wa-progress');
   if (!listEl) return;
-  const allTotal = getClientesNavidadWA();
-  const sent = _getNavidadSentSet();
+  const allTotal = getClientesTarjetasWA();
+  const sent = _getTarjetaSentSet();
   const enviadosTotal = allTotal.filter(c => sent.has(c.tel)).length;
   const pct = allTotal.length > 0 ? Math.round((enviadosTotal / allTotal.length) * 100) : 0;
 
   if (progEl) {
     progEl.innerHTML = `
       <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px">
-        <span>Progreso: <strong>${enviadosTotal}</strong> de <strong>${allTotal.length}</strong> clientes con WhatsApp</span>
+        <span>Progreso: <strong>${enviadosTotal}</strong> de <strong>${allTotal.length}</strong> clientes</span>
         <span class="fw-600 color-sage">${pct}%</span>
       </div>
       <div class="progress-bar"><div class="progress-fill" style="width:${pct}%;background:#25D366"></div></div>`;
   }
 
-  const filtrados = _getClientesNavidadFiltrados(false);
+  const filtrados = _getClientesTarjetasFiltrados(false);
   if (!filtrados.length) {
-    listEl.innerHTML = '<div class="empty" style="padding:24px"><p>No hay clientes que coincidan con este filtro.</p></div>';
+    listEl.innerHTML = '<div class="empty" style="padding:20px"><p>No hay clientes que coincidan con este filtro.</p></div>';
     return;
   }
 
   listEl.innerHTML = filtrados.map(c => {
     const isSent = sent.has(c.tel);
-    const waUrl = _buildNavidadWaUrl(c);
-    return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 10px;border-bottom:1px solid var(--border);background:${isSent ? 'var(--sage-light)' : 'transparent'}">
+    const waUrl = _buildTarjetaWaUrl(c);
+    const cumpTag = c.cumpleHoy ? ' <span class="badge badge-gold" style="font-size:10px">🎂 Hoy</span>' : (c.cumpleMes ? ` <span class="badge badge-gray" style="font-size:10px">🎂 ${c.cumpleanos.slice(5)}</span>` : '');
+    return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 10px;border-bottom:1px solid var(--border);background:${isSent ? 'var(--sage-light)' : 'transparent'}">
       <div style="min-width:0;flex:1">
-        <div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${isSent ? '✅ ' : ''}${escapeHtml(c.nombre)}</div>
+        <div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${isSent ? '✅ ' : ''}${escapeHtml(c.nombre)}${cumpTag}</div>
         <div style="font-size:11px;color:var(--ink3)">+${c.tel}${c.ciudad ? ' · ' + escapeHtml(c.ciudad) : ''}</div>
       </div>
       <div style="display:flex;gap:6px;align-items:center;flex-shrink:0">
-        <button type="button" class="btn btn-xs btn-secondary" onclick="toggleNavidadEnviado('${c.tel}')" title="${isSent ? 'Marcar como pendiente' : 'Marcar como enviado'}">${isSent ? '↩️' : '✓'}</button>
-        <a href="${waUrl}" target="_blank" rel="noopener noreferrer" onclick="marcarNavidadYabrir('${c.tel}')"
+        <button type="button" class="btn btn-xs btn-secondary" onclick="toggleTarjetaEnviado('${c.tel}')" title="${isSent ? 'Marcar pendiente' : 'Marcar enviado'}">${isSent ? '↩️' : '✓'}</button>
+        <a href="${waUrl}" target="_blank" rel="noopener noreferrer" onclick="marcarTarjetaYabrir('${c.tel}')"
            style="display:inline-flex;align-items:center;gap:4px;background:${isSent ? '#6c7a72' : '#25D366'};color:#fff;text-decoration:none;font-size:11.5px;font-weight:600;padding:5px 10px;border-radius:4px">
           📲 ${isSent ? 'Reenviar' : 'Enviar'}
         </a>
@@ -9326,70 +9395,87 @@ function renderListaNavidadWA() {
   }).join('');
 }
 
-function openModalNavidadWA() {
-  document.getElementById('modal-navidad-wa')?.remove();
+function openModalTarjetasWA(ocasionInicial) {
+  if (ocasionInicial && TARJETAS_WA_TEMPLATES[ocasionInicial]) {
+    _tarjetaOcasionActiva = ocasionInicial;
+  }
+  const t = TARJETAS_WA_TEMPLATES[_tarjetaOcasionActiva] || TARJETAS_WA_TEMPLATES.navidad;
+  document.getElementById('modal-tarjetas-wa')?.remove();
   const overlay = document.createElement('div');
-  overlay.id = 'modal-navidad-wa';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,18,15,.62);z-index:10045;display:flex;align-items:center;justify-content:center;padding:14px';
+  overlay.id = 'modal-tarjetas-wa';
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,18,15,.62);z-index:10045;display:flex;align-items:center;justify-content:center;padding:12px';
   overlay.innerHTML = `
-    <div style="background:var(--surface);color:var(--ink);border:1px solid var(--border);border-radius:10px;max-width:960px;width:100%;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 16px 40px rgba(0,0,0,.35)">
-      <div style="padding:14px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px">
-        <div>
-          <div style="font-weight:700;font-size:16px">🎄 Tarjeta de Navidad y Año Nuevo · WhatsApp</div>
-          <div style="font-size:11.5px;color:var(--ink3)">Extrae automáticamente los WhatsApp de tus clientes y envía mensajes personalizados en 1 clic</div>
+    <div style="background:var(--surface);color:var(--ink);border:1px solid var(--border);border-radius:10px;max-width:980px;width:100%;max-height:92vh;display:flex;flex-direction:column;box-shadow:0 16px 40px rgba(0,0,0,.35)">
+      <div style="padding:14px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px">
+        <div style="min-width:0">
+          <div style="font-weight:700;font-size:15.5px">🎁 Tarjetas y Mensajes Especiales · WhatsApp</div>
+          <div style="font-size:11.5px;color:var(--ink3)">Personaliza tu tarjeta para cualquier fecha especial y envíala en 1 clic</div>
         </div>
-        <button class="btn btn-xs btn-secondary" onclick="document.getElementById('modal-navidad-wa')?.remove()">✕</button>
+        <button class="btn btn-xs btn-secondary" onclick="document.getElementById('modal-tarjetas-wa')?.remove()">✕</button>
       </div>
-      <div style="padding:16px 20px;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px">
-        <!-- Columna izquierda: Tarjeta visual + Mensaje editable -->
+      <div style="padding:14px 18px;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:18px">
+        <!-- Columna izquierda: Selector de ocasión + Tarjeta en vivo + Personalización -->
         <div>
-          <div style="text-align:center;background:var(--bg2);padding:12px;border-radius:8px;border:1px solid var(--border)">
-            <canvas id="canvas-tarjeta-navidad" style="width:100%;max-width:290px;height:auto;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.22)"></canvas>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:10px">
-              <button type="button" class="btn btn-xs btn-primary" onclick="copiarTarjetaNavidadImagen(false)">📋 Copiar Imagen</button>
-              <button type="button" class="btn btn-xs btn-secondary" onclick="descargarTarjetaNavidadImagen()">⬇️ Descargar PNG</button>
-              <button type="button" class="btn btn-xs btn-secondary" onclick="compartirTarjetaNavidadMovil()">📤 Compartir</button>
-            </div>
-            <div style="font-size:10.5px;color:var(--ink3);margin-top:6px">Tip PC: al usar <strong>Enviar al Siguiente</strong>, la tarjeta se copia sola — en WhatsApp solo haz <strong>Ctrl + V</strong> y Enviar.</div>
+          <div class="form-group" style="margin-bottom:10px">
+            <label style="font-size:12px">Ocasión / Plantilla</label>
+            <select id="tarj-ocasion" onchange="seleccionarOcasionTarjetaWA(this.value)" style="width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface);color:var(--ink);font-size:13px;font-weight:500">
+              ${Object.entries(TARJETAS_WA_TEMPLATES).map(([k, v]) => `<option value="${k}" ${k === _tarjetaOcasionActiva ? 'selected' : ''}>${v.label}</option>`).join('')}
+            </select>
           </div>
-          <div class="form-group" style="margin-top:12px;margin-bottom:0">
-            <label style="font-size:12px">Mensaje personalizado <span style="color:var(--ink3);font-weight:400">(usa <code>{nombre}</code> para el nombre del cliente)</span></label>
-            <textarea id="nav-wa-msg" rows="6" style="font-size:12px;line-height:1.45" oninput="renderListaNavidadWA()">${NAVIDAD_WA_DEFAULT_MSG}</textarea>
+          <div style="text-align:center;background:var(--bg2);padding:10px;border-radius:8px;border:1px solid var(--border)">
+            <canvas id="canvas-tarjeta-especial" style="width:100%;max-width:260px;height:auto;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.22)"></canvas>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:8px">
+              <button type="button" class="btn btn-xs btn-primary" onclick="copiarTarjetaEspecialImagen(false)">📋 Copiar Imagen</button>
+              <button type="button" class="btn btn-xs btn-secondary" onclick="descargarTarjetaEspecialImagen()">⬇️ Descargar PNG</button>
+              <button type="button" class="btn btn-xs btn-secondary" onclick="compartirTarjetaEspecialMovil()">📤 Compartir</button>
+            </div>
+          </div>
+          <details style="margin-top:10px;border:1px solid var(--border);border-radius:6px;padding:8px 10px;background:var(--surface2)">
+            <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--ink2)">✏️ Personalizar texto de la tarjeta</summary>
+            <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px">
+              <input type="text" id="tarj-titulo" value="${escapeHtml(t.titulo)}" placeholder="Título principal" oninput="dibujarTarjetaEspecialCanvas()" style="font-size:12px;padding:6px 8px">
+              <input type="text" id="tarj-subtitulo" value="${escapeHtml(t.subtitulo)}" placeholder="Subtítulo" oninput="dibujarTarjetaEspecialCanvas()" style="font-size:12px;padding:6px 8px">
+              <textarea id="tarj-cuerpo" rows="3" placeholder="Texto dentro de la tarjeta" oninput="dibujarTarjetaEspecialCanvas()" style="font-size:12px;padding:6px 8px">${escapeHtml(t.cuerpo)}</textarea>
+              <input type="text" id="tarj-pie" value="${escapeHtml(t.pie)}" placeholder="Frase inferior" oninput="dibujarTarjetaEspecialCanvas()" style="font-size:12px;padding:6px 8px">
+            </div>
+          </details>
+          <div class="form-group" style="margin-top:10px;margin-bottom:0">
+            <label style="font-size:12px">Mensaje de WhatsApp <span style="color:var(--ink3);font-weight:400">(usa <code>{nombre}</code>)</span></label>
+            <textarea id="tarj-wa-msg" rows="5" style="font-size:12px;line-height:1.45" oninput="renderListaTarjetasWA()">${escapeHtml(t.waMsg)}</textarea>
           </div>
         </div>
-        <!-- Columna derecha: Lista de clientes y envío rápido -->
+        <!-- Columna derecha: Lista de clientes y envío 1 a 1 -->
         <div style="display:flex;flex-direction:column;min-height:0">
-          <div id="nav-wa-progress" style="margin-bottom:10px"></div>
+          <div id="tarj-wa-progress" style="margin-bottom:10px"></div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
-            <button type="button" class="btn btn-primary btn-sm" style="flex:1;min-width:165px;background:#25D366;border-color:#25D366;font-weight:600" onclick="enviarSiguienteNavidadWA()">🚀 Siguiente (1)</button>
-            <button type="button" class="btn btn-secondary btn-sm" style="border-color:#25D366;color:#128C7E;font-weight:600" onclick="enviarLoteNavidadWA(5)" title="Abrir los siguientes 5 clientes en pestañas de WhatsApp Web">⚡ Lote 5</button>
-            <button type="button" class="btn btn-secondary btn-sm" style="border-color:#25D366;color:#128C7E;font-weight:600" onclick="enviarLoteNavidadWA(10)" title="Abrir los siguientes 10 clientes en pestañas de WhatsApp Web">⚡ Lote 10</button>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="exportarContactosNavidadVCF()" title="Descargar contactos en formato .vcf para importar al celular y crear Lista de Difusión">📇 .vcf</button>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="exportarClientesNavidadCSV()" title="Exportar lista con enlaces WA a CSV">⬇️ CSV</button>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="reiniciarEnviadosNavidadWA()" title="Reiniciar marcas de enviado">🔄</button>
+            <button type="button" class="btn btn-primary btn-sm" style="flex:1;min-width:170px;background:#25D366;border-color:#25D366;font-weight:600" onclick="enviarSiguienteTarjetaWA()">🚀 Enviar al Siguiente</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="exportarContactosTarjetasVCF()" title="Descargar contactos .vcf para Lista de Difusión en WhatsApp Business">📇 .vcf</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="exportarClientesTarjetasCSV()" title="Exportar lista a CSV">⬇️ CSV</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="reiniciarEnviadosTarjetasWA()" title="Reiniciar marcas de enviado">🔄</button>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;align-items:center">
-            <input type="text" id="nav-wa-search" placeholder="Buscar cliente o teléfono..." oninput="renderListaNavidadWA()" style="flex:1;min-width:130px;padding:6px 9px;font-size:12px">
-            <select id="nav-wa-estado" onchange="renderListaNavidadWA()" style="padding:6px 8px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface);color:var(--ink);font-size:12px">
-              <option value="pendientes">Solo pendientes</option>
+            <input type="text" id="tarj-wa-search" placeholder="Buscar cliente o teléfono..." oninput="renderListaTarjetasWA()" style="flex:1;min-width:120px;padding:6px 9px;font-size:12px">
+            <select id="tarj-wa-estado" onchange="renderListaTarjetasWA()" style="padding:6px 8px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface);color:var(--ink);font-size:12px">
+              <option value="pendientes">Pendientes</option>
               <option value="todos">Todos</option>
-              <option value="enviados">Ya enviados</option>
+              <option value="enviados">Enviados</option>
+              <option value="cumple_mes">🎂 Cumpleaños del mes</option>
             </select>
             <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;margin:0;cursor:pointer">
-              <input type="checkbox" id="nav-wa-solo-compras" onchange="renderListaNavidadWA()" style="width:auto;margin:0"> Con compras
+              <input type="checkbox" id="tarj-wa-solo-compras" onchange="renderListaTarjetasWA()" style="width:auto;margin:0"> Con compras
             </label>
           </div>
-          <div id="nav-wa-list" style="border:1px solid var(--border);border-radius:6px;overflow-y:auto;max-height:360px;background:var(--surface)"></div>
+          <div id="tarj-wa-list" style="border:1px solid var(--border);border-radius:6px;overflow-y:auto;max-height:400px;background:var(--surface)"></div>
         </div>
       </div>
     </div>`;
   overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
   document.body.appendChild(overlay);
-  dibujarTarjetaNavidadCanvas();
-  renderListaNavidadWA();
+  dibujarTarjetaEspecialCanvas();
+  renderListaTarjetasWA();
 }
-
 function renderClientes() {
+  if (typeof actualizarBannerCumpleanosClientes === 'function') actualizarBannerCumpleanosClientes();
   const q=document.getElementById('search-cli')?.value.toLowerCase()||'';
   let clientes=DB.clientes;
   if(q)clientes=clientes.filter(c=>c.nombre.toLowerCase().includes(q)||c.ciudad?.toLowerCase().includes(q)||(c.telefono||'').includes(q));
@@ -9455,6 +9541,8 @@ function editCliente(id){
   document.getElementById('c-canal').value=c.canal;
   const dirEl = document.getElementById('c-direccion');
   if (dirEl) dirEl.value = c.direccion||'';
+  const cumpEl = document.getElementById('c-cumpleanos');
+  if (cumpEl) cumpEl.value = c.cumpleanos||'';
   document.getElementById('c-club').checked=c.club_frescura||false;
   document.getElementById('c-cashback').value=c.cashback||0;
   const vcb=DB.ventas.filter(v=>v.id_cliente===id).reduce((a,v)=>a+(v.cashback_generado||0),0);
@@ -11885,7 +11973,7 @@ function saveGasto(){
 function openModalCliente(){
   document.getElementById('modal-cliente-title').textContent='Nuevo Cliente';
   document.getElementById('c-id').value='';
-  ['c-nombre','c-tel','c-ciudad','c-direccion'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+  ['c-nombre','c-tel','c-ciudad','c-direccion','c-cumpleanos'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
   document.getElementById('c-cashback').value=0;
   document.getElementById('c-club').checked=false;
   document.getElementById('c-cashback-info').innerHTML='<div class="text-muted">El cashback se acumulará automáticamente con cada compra si el cliente es miembro del Club Frescura.</div>';
@@ -11894,7 +11982,7 @@ function openModalCliente(){
 function saveCliente(){
   const nombre=document.getElementById('c-nombre').value.trim();if(!nombre){alert('El nombre es obligatorio');return;}
   const existingId=document.getElementById('c-id').value;
-  const data={nombre,telefono:document.getElementById('c-tel').value,ciudad:document.getElementById('c-ciudad').value,direccion:document.getElementById('c-direccion')?.value||'',canal:document.getElementById('c-canal').value,cashback:parseFloat(document.getElementById('c-cashback').value)||0,club_frescura:document.getElementById('c-club').checked};
+  const data={nombre,telefono:document.getElementById('c-tel').value,ciudad:document.getElementById('c-ciudad').value,direccion:document.getElementById('c-direccion')?.value||'',cumpleanos:document.getElementById('c-cumpleanos')?.value||'',canal:document.getElementById('c-canal').value,cashback:parseFloat(document.getElementById('c-cashback').value)||0,club_frescura:document.getElementById('c-club').checked};
   let nuevoId = existingId;
   if(existingId){const c=getCliente(existingId);if(c)Object.assign(c,data);}
   else { nuevoId = uid('CLI'); DB.clientes.push({id:nuevoId,fecha_primera:today(),total_historico:0,...data}); }
