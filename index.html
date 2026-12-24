@@ -8902,7 +8902,8 @@ function goToClientesPage(p) { _clientesPage = p; renderClientes(); }
 // ══════════════════════════════════════════════════════════
 // CAMPAÑA TARJETA DE NAVIDAD Y AÑO NUEVO POR WHATSAPP
 // ══════════════════════════════════════════════════════════
-const NAVIDAD_WA_DEFAULT_MSG = `✨🎄 *¡Feliz Navidad y Próspero Año Nuevo, {nombre}!* 🌿✨\n\nEn *Frescura Natural* queremos darte las gracias de corazón por tu confianza, por elegir el cuidado natural y por hacer parte de nuestra familia durante este año. 💚\n\nQue esta Navidad llene tu hogar de paz, salud y momentos inolvidables, y que el Nuevo Año te traiga mucha prosperidad, bienestar y frescura en cada día. 🌟\n\nCon todo nuestro cariño,\n*Equipo Frescura Natural · Cosméticos Artesanales* 🌿`;
+const NAVIDAD_WA_CARD_URL = 'https://frescuradmin.vercel.app/navidad.html';
+const NAVIDAD_WA_DEFAULT_MSG = `✨🎄 *¡Feliz Navidad y Próspero Año Nuevo, {nombre}!* 🌿✨\n\nEn *Frescura Natural* queremos darte las gracias de corazón por tu confianza, por elegir el cuidado natural y por hacer parte de nuestra familia durante este año. 💚\n\nQue esta Navidad llene tu hogar de paz, salud y momentos inolvidables, y que el Nuevo Año te traiga mucha prosperidad, bienestar y frescura en cada día. 🌟\n\nCon todo nuestro cariño,\n*Equipo Frescura Natural · Cosméticos Artesanales* 🌿\n\n🎁 Mira tu tarjeta aquí:\n${NAVIDAD_WA_CARD_URL}`;
 
 function _getNavidadSentKey() {
   return 'fn_navidad_wa_enviados_' + new Date().getFullYear();
@@ -9165,6 +9166,7 @@ function toggleNavidadEnviado(tel) {
 }
 
 function marcarNavidadYabrir(tel) {
+  copiarTarjetaNavidadImagen(true);
   const sent = _getNavidadSentSet();
   sent.add(tel);
   _saveNavidadSentSet(sent);
