@@ -1119,7 +1119,10 @@ html, body {
             <option value="bajo">Bajo (&lt;$100.000)</option>
           </select>
         </div>
-        <button class="btn btn-primary" onclick="openModalCliente()">+ Nuevo Cliente</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-secondary" onclick="openModalNavidadWA()" style="border-color:#25D366;color:#128C7E;font-weight:600" title="Generar tarjeta de Navidad y enviar por WhatsApp a tus clientes">🎄 Tarjeta Navidad WA</button>
+          <button class="btn btn-primary" onclick="openModalCliente()">+ Nuevo Cliente</button>
+        </div>
       </div>
       <div class="card"><div class="card-header"><span class="card-title">Base de Clientes</span><span class="text-sm text-muted" id="cashback-total-header"></span></div><div class="table-wrap" id="clientes-table"></div></div>
     </div>
@@ -3788,12 +3791,8 @@ async function saveDB() {
   const nextRev = Math.max(_lastCloudRev + 1, DB._updated);
   _lastCloudRev = nextRev;
   const serialized = JSON.stringify(DB);
-  try {
-    localStorage.setItem('frescura_db', serialized);
-    localStorage.setItem('frescura_db_updated', String(DB._updated));
-  } catch (e) {
-    console.warn('[localStorage] No se pudo guardar copia local:', e.message);
-  }
+  localStorage.setItem('frescura_db', serialized);
+  localStorage.setItem('frescura_db_updated', String(DB._updated));
   if (!_dbSizeWarned && serialized.length > 780000) {
     _dbSizeWarned = true;
     const kb = Math.round(serialized.length / 1024);
@@ -3803,7 +3802,7 @@ async function saveDB() {
   try {
     await Promise.race([
       _DOC_LEGACY.set({ data: serialized, version: DB_VERSION, updated: DB._updated, rev: nextRev, updated_by: _ERP_CLIENT_ID }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore saveDB timeout')), 10000))
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore saveDB timeout')), 3500))
     ]);
     _COL_CONFIG.doc('general').set({ meta_mensual: DB.meta_mensual || 3000000 }).catch(() => {});
     console.log('[Firebase] Datos guardados con éxito en la nube (Firestore) ✓');
@@ -3832,7 +3831,7 @@ function importData() {
   inp.type = 'file'; inp.accept = '.json';
   inp.onchange = e => {
     const r = new FileReader();
-    r.onload = async ev => {
+    r.onload = ev => {
       try {
         const d = JSON.parse(ev.target.result);
         if (!d.productos) { alert('Archivo inválido'); return; }
@@ -3845,8 +3844,8 @@ function importData() {
         DB.productos.forEach(p => { if (p.tiene_descuento === undefined) p.tiene_descuento = false; });
         if (typeof initFifoLotesAll === 'function') initFifoLotesAll(DB);
         DB.clientes.forEach(c => { if (c.cashback === undefined) c.cashback = (c.puntos||0)*1000; delete c.puntos; });
-        await saveDB();
-        try { localStorage.setItem('frescura_db_version', DB_VERSION); } catch (e) {}
+        saveDB();
+        localStorage.setItem('frescura_db_version', DB_VERSION);
         location.reload();
       } catch(err) { alert('Error al leer el archivo: ' + err.message); }
     };
@@ -8899,6 +8898,430 @@ function exportarInsumosCSV() {
 let _clientesPage = 1;
 const CLIENTES_PAGE_SIZE = 20;
 function goToClientesPage(p) { _clientesPage = p; renderClientes(); }
+
+// ══════════════════════════════════════════════════════════
+// CAMPAÑA TARJETA DE NAVIDAD Y AÑO NUEVO POR WHATSAPP
+// ══════════════════════════════════════════════════════════
+const NAVIDAD_WA_DEFAULT_MSG = `✨🎄 *¡Feliz Navidad y Próspero Año Nuevo, {nombre}!* 🌿✨\n\nEn *Frescura Natural* queremos darte las gracias de corazón por tu confianza, por elegir el cuidado natural y por hacer parte de nuestra familia durante este año. 💚\n\nQue esta Navidad llene tu hogar de paz, salud y momentos inolvidables, y que el Nuevo Año te traiga mucha prosperidad, bienestar y frescura en cada día. 🌟\n\nCon todo nuestro cariño,\n*Equipo Frescura Natural · Cosméticos Artesanales* 🌿`;
+
+function _getNavidadSentKey() {
+  return 'fn_navidad_wa_enviados_' + new Date().getFullYear();
+}
+function _getNavidadSentSet() {
+  try { return new Set(JSON.parse(localStorage.getItem(_getNavidadSentKey()) || '[]')); }
+  catch (e) { return new Set(); }
+}
+function _saveNavidadSentSet(set) {
+  try { localStorage.setItem(_getNavidadSentKey(), JSON.stringify([...set])); } catch (e) {}
+}
+
+function _normalizarTelCol(tel) {
+  let d = String(tel || '').replace(/\D/g, '');
+  if (!d || d.length < 7) return '';
+  if (d.length === 10 && d.startsWith('3')) d = '57' + d;
+  return d;
+}
+
+function getClientesNavidadWA() {
+  const seenTel = new Set();
+  const list = [];
+  const comprasPorCliente = new Set((DB.ventas || []).filter(v => v.estado_pago === 'confirmado' && v.id_cliente).map(v => v.id_cliente));
+  (DB.clientes || []).forEach(c => {
+    const tel = _normalizarTelCol(c.telefono);
+    if (!tel || seenTel.has(tel)) return;
+    seenTel.add(tel);
+    const primerNombre = String(c.nombre || '').trim().split(/\s+/)[0] || 'amiga/o';
+    list.push({
+      id: c.id || tel,
+      nombre: c.nombre || 'Cliente',
+      primerNombre,
+      telefonoRaw: c.telefono || tel,
+      tel,
+      ciudad: c.ciudad || '',
+      tieneCompras: comprasPorCliente.has(c.id) || (Number(c.compras_archivadas) || 0) > 0
+    });
+  });
+  return list.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+}
+
+function _buildNavidadMsgForClient(c) {
+  const tpl = document.getElementById('nav-wa-msg')?.value || NAVIDAD_WA_DEFAULT_MSG;
+  return tpl.replace(/\{nombre\}/gi, c.primerNombre || 'amiga/o');
+}
+
+function _buildNavidadWaUrl(c) {
+  const txt = _buildNavidadMsgForClient(c);
+  return `https://api.whatsapp.com/send?phone=${c.tel}&text=${encodeURIComponent(txt)}`;
+}
+
+function dibujarTarjetaNavidadCanvas() {
+  const canvas = document.getElementById('canvas-tarjeta-navidad');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const W = 1080, H = 1080;
+  canvas.width = W;
+  canvas.height = H;
+
+  // Fondo degradado verde bosque botánico
+  const bg = ctx.createRadialGradient(W * 0.5, H * 0.38, 80, W * 0.5, H * 0.5, W * 0.78);
+  bg.addColorStop(0, '#1b4d2e');
+  bg.addColorStop(0.55, '#11341f');
+  bg.addColorStop(1, '#081f12');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  // Destellos dorados suaves decorativos
+  const stars = [
+    [130, 140, 4], [210, 195, 2.5], [930, 150, 4], [860, 210, 2.5],
+    [155, 880, 3], [920, 890, 3.5], [115, 520, 2.5], [965, 520, 2.5],
+    [280, 115, 2], [800, 120, 2], [320, 945, 2], [760, 945, 2]
+  ];
+  stars.forEach(([sx, sy, sr]) => {
+    ctx.save();
+    ctx.fillStyle = 'rgba(232, 202, 134, 0.72)';
+    ctx.beginPath();
+    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(232, 202, 134, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(sx - sr * 3, sy); ctx.lineTo(sx + sr * 3, sy);
+    ctx.moveTo(sx, sy - sr * 3); ctx.lineTo(sx, sy + sr * 3);
+    ctx.stroke();
+    ctx.restore();
+  });
+
+  // Marco doble dorado elegante
+  ctx.strokeStyle = 'rgba(218, 184, 112, 0.65)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(46, 46, W - 92, H - 92);
+  ctx.strokeStyle = 'rgba(218, 184, 112, 0.28)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(64, 64, W - 128, H - 128);
+
+  // Esquinas ornamentales
+  const corners = [[64, 64, 1, 1], [W - 64, 64, -1, 1], [64, H - 64, 1, -1], [W - 64, H - 64, -1, -1]];
+  ctx.strokeStyle = '#e5c67d';
+  ctx.lineWidth = 3;
+  corners.forEach(([cx, cy, dx, dy]) => {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + dy * 36);
+    ctx.lineTo(cx, cy);
+    ctx.lineTo(cx + dx * 36, cy);
+    ctx.stroke();
+  });
+
+  const drawTextAndBadge = () => {
+    const nextYear = new Date().getFullYear() + 1;
+
+    // Eyebrow marca
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#e5c67d';
+    ctx.font = '600 22px Outfit, sans-serif';
+    ctx.fillText('FRESCURA NATURAL  ·  COSMÉTICOS ARTESANALES', W / 2, 345);
+
+    // Línea divisora dorada
+    ctx.strokeStyle = 'rgba(229, 198, 125, 0.5)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(W / 2 - 140, 372);
+    ctx.lineTo(W / 2 + 140, 372);
+    ctx.stroke();
+
+    // Titular principal
+    ctx.fillStyle = '#fdfaf3';
+    ctx.font = '700 84px "Cormorant Garamond", Georgia, serif';
+    ctx.fillText('¡Feliz Navidad', W / 2, 475);
+    ctx.fillStyle = '#efd28d';
+    ctx.font = '600 68px "Cormorant Garamond", Georgia, serif';
+    ctx.fillText(`y Próspero Año ${nextYear}!`, W / 2, 558);
+
+    // Mensaje de agradecimiento
+    ctx.fillStyle = 'rgba(247, 243, 234, 0.92)';
+    ctx.font = '400 30px Outfit, sans-serif';
+    const lines = [
+      'Gracias de corazón por tu confianza y por elegir',
+      'el cuidado natural durante este año.',
+      '',
+      'Que esta temporada llene tu hogar de paz, salud,',
+      'amor y momentos llenos de bienestar.'
+    ];
+    let ly = 648;
+    lines.forEach(line => {
+      if (line) ctx.fillText(line, W / 2, ly);
+      ly += line ? 44 : 20;
+    });
+
+    // Pastilla inferior dorada
+    const pillW = 470, pillH = 56, pillX = (W - pillW) / 2, pillY = 885;
+    ctx.fillStyle = 'rgba(229, 198, 125, 0.14)';
+    ctx.strokeStyle = 'rgba(229, 198, 125, 0.65)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, pillH, 28);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#f3dca0';
+    ctx.font = '500 22px Outfit, sans-serif';
+    ctx.fillText('🌿  Gracias por ser parte de nuestra familia  ✨', W / 2, pillY + 36);
+
+    ctx.fillStyle = 'rgba(229, 198, 125, 0.72)';
+    ctx.font = '400 20px Outfit, sans-serif';
+    ctx.fillText('frescuranaturalcosmeticos.com', W / 2, 990);
+  };
+
+  // Medallón circular superior con el logo real (o la hoja PWA)
+  const logoSrc = '/icon-512.png';
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    ctx.save();
+    const r = 92, cx = W / 2, cy = 200;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 6, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(229, 198, 125, 0.85)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2);
+    ctx.restore();
+    drawTextAndBadge();
+  };
+  img.onerror = () => {
+    ctx.save();
+    ctx.fillStyle = '#f7f4ed';
+    ctx.beginPath();
+    ctx.arc(W / 2, 200, 88, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1b4d2e';
+    ctx.font = '600 72px serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('🌿', W / 2, 224);
+    ctx.restore();
+    drawTextAndBadge();
+  };
+  img.src = logoSrc;
+}
+
+async function _getTarjetaNavidadBlob() {
+  const canvas = document.getElementById('canvas-tarjeta-navidad');
+  if (!canvas) return null;
+  return new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+}
+
+async function copiarTarjetaNavidadImagen(silent = false) {
+  try {
+    const blob = await _getTarjetaNavidadBlob();
+    if (!blob || !navigator.clipboard || typeof ClipboardItem === 'undefined') {
+      if (!silent) showAdminToast('ℹ️ Tu navegador no permite copiar imágenes; usa "Descargar PNG".');
+      return false;
+    }
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    if (!silent) showAdminToast('✓ Tarjeta copiada. En WhatsApp solo presiona Ctrl + V para pegarla.');
+    return true;
+  } catch (e) {
+    if (!silent) showAdminToast('ℹ️ Usa "Descargar PNG" para adjuntar la tarjeta en WhatsApp.');
+    return false;
+  }
+}
+
+async function descargarTarjetaNavidadImagen() {
+  const blob = await _getTarjetaNavidadBlob();
+  if (!blob) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `tarjeta-navidad-frescura-natural-${new Date().getFullYear()}.png`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  showAdminToast('✓ Tarjeta descargada en PNG (1080×1080)');
+}
+
+async function compartirTarjetaNavidadMovil() {
+  try {
+    const blob = await _getTarjetaNavidadBlob();
+    if (!blob) return;
+    const file = new File([blob], `tarjeta-navidad-frescura-natural.png`, { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({
+        files: [file],
+        title: 'Feliz Navidad · Frescura Natural',
+        text: (document.getElementById('nav-wa-msg')?.value || NAVIDAD_WA_DEFAULT_MSG).replace(/\{nombre\}/gi, 'amiga/o')
+      });
+    } else {
+      await descargarTarjetaNavidadImagen();
+    }
+  } catch (e) {
+    if (e.name !== 'AbortError') showAdminToast('ℹ️ Usa "Descargar PNG" o "Copiar Tarjeta".');
+  }
+}
+
+function toggleNavidadEnviado(tel) {
+  const sent = _getNavidadSentSet();
+  if (sent.has(tel)) sent.delete(tel); else sent.add(tel);
+  _saveNavidadSentSet(sent);
+  renderListaNavidadWA();
+}
+
+function marcarNavidadYabrir(tel) {
+  const sent = _getNavidadSentSet();
+  sent.add(tel);
+  _saveNavidadSentSet(sent);
+  setTimeout(renderListaNavidadWA, 150);
+}
+
+async function enviarSiguienteNavidadWA() {
+  const all = _getClientesNavidadFiltrados(true);
+  const sent = _getNavidadSentSet();
+  const next = all.find(c => !sent.has(c.tel));
+  if (!next) {
+    showAdminToast('🎉 ¡Ya enviaste la tarjeta a todos los clientes filtrados!');
+    return;
+  }
+  await copiarTarjetaNavidadImagen(true);
+  sent.add(next.tel);
+  _saveNavidadSentSet(sent);
+  renderListaNavidadWA();
+  abrirWhatsAppUrl(_buildNavidadWaUrl(next));
+  showAdminToast(`🎄 Abriendo WhatsApp para ${next.nombre} (tarjeta copiada para pegar con Ctrl+V)`, 4500);
+}
+
+function exportarClientesNavidadCSV() {
+  const list = getClientesNavidadWA();
+  const sent = _getNavidadSentSet();
+  if (!list.length) { showAdminToast('ℹ️ No hay clientes con teléfono válido.'); return; }
+  const headers = ['Nombre', 'Teléfono', 'Ciudad', 'Estado Envío', 'Enlace WhatsApp Personalizado'];
+  const rows = list.map(c => [c.nombre, c.tel, c.ciudad, sent.has(c.tel) ? 'Enviado' : 'Pendiente', _buildNavidadWaUrl(c)]);
+  downloadCSV(`campana-navidad-whatsapp-${new Date().getFullYear()}.csv`, headers, rows);
+  showAdminToast(`✓ Exportados ${list.length} clientes con enlace directo de WhatsApp`);
+}
+
+function reiniciarEnviadosNavidadWA() {
+  if (!confirm('¿Reiniciar el registro de clientes marcados como "Enviado" para empezar de nuevo?')) return;
+  localStorage.removeItem(_getNavidadSentKey());
+  renderListaNavidadWA();
+  showAdminToast('✓ Lista de envíos reiniciada');
+}
+
+function _getClientesNavidadFiltrados(soloPendientesCheck = false) {
+  const q = (document.getElementById('nav-wa-search')?.value || '').toLowerCase().trim();
+  const estado = document.getElementById('nav-wa-estado')?.value || 'todos';
+  const soloCompras = document.getElementById('nav-wa-solo-compras')?.checked || false;
+  const sent = _getNavidadSentSet();
+  return getClientesNavidadWA().filter(c => {
+    if (soloCompras && !c.tieneCompras) return false;
+    if (q && !c.nombre.toLowerCase().includes(q) && !c.tel.includes(q) && !c.ciudad.toLowerCase().includes(q)) return false;
+    if (!soloPendientesCheck) {
+      if (estado === 'pendientes' && sent.has(c.tel)) return false;
+      if (estado === 'enviados' && !sent.has(c.tel)) return false;
+    }
+    return true;
+  });
+}
+
+function renderListaNavidadWA() {
+  const listEl = document.getElementById('nav-wa-list');
+  const progEl = document.getElementById('nav-wa-progress');
+  if (!listEl) return;
+  const allTotal = getClientesNavidadWA();
+  const sent = _getNavidadSentSet();
+  const enviadosTotal = allTotal.filter(c => sent.has(c.tel)).length;
+  const pct = allTotal.length > 0 ? Math.round((enviadosTotal / allTotal.length) * 100) : 0;
+
+  if (progEl) {
+    progEl.innerHTML = `
+      <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px">
+        <span>Progreso: <strong>${enviadosTotal}</strong> de <strong>${allTotal.length}</strong> clientes con WhatsApp</span>
+        <span class="fw-600 color-sage">${pct}%</span>
+      </div>
+      <div class="progress-bar"><div class="progress-fill" style="width:${pct}%;background:#25D366"></div></div>`;
+  }
+
+  const filtrados = _getClientesNavidadFiltrados(false);
+  if (!filtrados.length) {
+    listEl.innerHTML = '<div class="empty" style="padding:24px"><p>No hay clientes que coincidan con este filtro.</p></div>';
+    return;
+  }
+
+  listEl.innerHTML = filtrados.map(c => {
+    const isSent = sent.has(c.tel);
+    const waUrl = _buildNavidadWaUrl(c);
+    return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 10px;border-bottom:1px solid var(--border);background:${isSent ? 'var(--sage-light)' : 'transparent'}">
+      <div style="min-width:0;flex:1">
+        <div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${isSent ? '✅ ' : ''}${escapeHtml(c.nombre)}</div>
+        <div style="font-size:11px;color:var(--ink3)">+${c.tel}${c.ciudad ? ' · ' + escapeHtml(c.ciudad) : ''}</div>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;flex-shrink:0">
+        <button type="button" class="btn btn-xs btn-secondary" onclick="toggleNavidadEnviado('${c.tel}')" title="${isSent ? 'Marcar como pendiente' : 'Marcar como enviado'}">${isSent ? '↩️' : '✓'}</button>
+        <a href="${waUrl}" target="_blank" rel="noopener noreferrer" onclick="marcarNavidadYabrir('${c.tel}')"
+           style="display:inline-flex;align-items:center;gap:4px;background:${isSent ? '#6c7a72' : '#25D366'};color:#fff;text-decoration:none;font-size:11.5px;font-weight:600;padding:5px 10px;border-radius:4px">
+          📲 ${isSent ? 'Reenviar' : 'Enviar'}
+        </a>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function openModalNavidadWA() {
+  document.getElementById('modal-navidad-wa')?.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'modal-navidad-wa';
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,18,15,.62);z-index:10045;display:flex;align-items:center;justify-content:center;padding:14px';
+  overlay.innerHTML = `
+    <div style="background:var(--surface);color:var(--ink);border:1px solid var(--border);border-radius:10px;max-width:960px;width:100%;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 16px 40px rgba(0,0,0,.35)">
+      <div style="padding:14px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px">
+        <div>
+          <div style="font-weight:700;font-size:16px">🎄 Tarjeta de Navidad y Año Nuevo · WhatsApp</div>
+          <div style="font-size:11.5px;color:var(--ink3)">Extrae automáticamente los WhatsApp de tus clientes y envía mensajes personalizados en 1 clic</div>
+        </div>
+        <button class="btn btn-xs btn-secondary" onclick="document.getElementById('modal-navidad-wa')?.remove()">✕</button>
+      </div>
+      <div style="padding:16px 20px;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px">
+        <!-- Columna izquierda: Tarjeta visual + Mensaje editable -->
+        <div>
+          <div style="text-align:center;background:var(--bg2);padding:12px;border-radius:8px;border:1px solid var(--border)">
+            <canvas id="canvas-tarjeta-navidad" style="width:100%;max-width:290px;height:auto;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.22)"></canvas>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:10px">
+              <button type="button" class="btn btn-xs btn-primary" onclick="copiarTarjetaNavidadImagen(false)">📋 Copiar Imagen</button>
+              <button type="button" class="btn btn-xs btn-secondary" onclick="descargarTarjetaNavidadImagen()">⬇️ Descargar PNG</button>
+              <button type="button" class="btn btn-xs btn-secondary" onclick="compartirTarjetaNavidadMovil()">📤 Compartir</button>
+            </div>
+            <div style="font-size:10.5px;color:var(--ink3);margin-top:6px">Tip PC: al usar <strong>Enviar al Siguiente</strong>, la tarjeta se copia sola — en WhatsApp solo haz <strong>Ctrl + V</strong> y Enviar.</div>
+          </div>
+          <div class="form-group" style="margin-top:12px;margin-bottom:0">
+            <label style="font-size:12px">Mensaje personalizado <span style="color:var(--ink3);font-weight:400">(usa <code>{nombre}</code> para el nombre del cliente)</span></label>
+            <textarea id="nav-wa-msg" rows="6" style="font-size:12px;line-height:1.45" oninput="renderListaNavidadWA()">${NAVIDAD_WA_DEFAULT_MSG}</textarea>
+          </div>
+        </div>
+        <!-- Columna derecha: Lista de clientes y envío rápido -->
+        <div style="display:flex;flex-direction:column;min-height:0">
+          <div id="nav-wa-progress" style="margin-bottom:10px"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+            <button type="button" class="btn btn-primary" style="flex:1;background:#25D366;border-color:#25D366;font-weight:600" onclick="enviarSiguienteNavidadWA()">🚀 Enviar al Siguiente Pendiente</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="exportarClientesNavidadCSV()" title="Exportar lista con enlaces WA a CSV">⬇️ CSV</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="reiniciarEnviadosNavidadWA()" title="Reiniciar marcas de enviado">🔄</button>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;align-items:center">
+            <input type="text" id="nav-wa-search" placeholder="Buscar cliente o teléfono..." oninput="renderListaNavidadWA()" style="flex:1;min-width:130px;padding:6px 9px;font-size:12px">
+            <select id="nav-wa-estado" onchange="renderListaNavidadWA()" style="padding:6px 8px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface);color:var(--ink);font-size:12px">
+              <option value="pendientes">Solo pendientes</option>
+              <option value="todos">Todos</option>
+              <option value="enviados">Ya enviados</option>
+            </select>
+            <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;margin:0;cursor:pointer">
+              <input type="checkbox" id="nav-wa-solo-compras" onchange="renderListaNavidadWA()" style="width:auto;margin:0"> Con compras
+            </label>
+          </div>
+          <div id="nav-wa-list" style="border:1px solid var(--border);border-radius:6px;overflow-y:auto;max-height:360px;background:var(--surface)"></div>
+        </div>
+      </div>
+    </div>`;
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+  document.body.appendChild(overlay);
+  dibujarTarjetaNavidadCanvas();
+  renderListaNavidadWA();
+}
 
 function renderClientes() {
   const q=document.getElementById('search-cli')?.value.toLowerCase()||'';
@@ -14735,15 +15158,7 @@ async function initApp() {
     playOrderSound();
     const n = document.createElement('div');
     n.style.cssText = 'position:fixed;top:80px;right:20px;background:#1e1c18;color:#f5f2ed;padding:14px 20px;border-radius:6px;font-size:13px;z-index:9999;box-shadow:0 4px 20px rgba(0,0,0,.3);border-left:3px solid #5a7a5c;cursor:pointer;max-width:320px';
-    const titleEl = document.createElement('strong');
-    titleEl.textContent = 'Nuevo pedido web de ' + (p.cliente_nombre || 'Cliente');
-    const detailEl = document.createElement('span');
-    detailEl.style.cssText = 'font-size:11px;color:#8a847a';
-    detailEl.textContent = (p.ref || '') + ' · ' + fmt(p.total || 0) + ' · Clic para revisar';
-    n.appendChild(document.createTextNode('🌐🔔 '));
-    n.appendChild(titleEl);
-    n.appendChild(document.createElement('br'));
-    n.appendChild(detailEl);
+    n.innerHTML = '🌐🔔 <strong>Nuevo pedido web de ' + (p.cliente_nombre || 'Cliente') + '</strong><br><span style="font-size:11px;color:#8a847a">' + (p.ref||'') + ' · ' + fmt(p.total||0) + ' · Clic para revisar</span>';
     n.onclick = () => { nav('pedidos_web'); n.remove(); };
     document.body.appendChild(n);
     setTimeout(() => { if (n.parentNode) n.remove(); }, 10000);
@@ -14785,79 +15200,6 @@ async function initApp() {
 
   // ── Listener en tiempo real: catálogo de insumos sincronizado desde FormuLab (insumos/catalogo) ──
   // Elimina la necesidad de pulsar "Sincronizar desde Servidor API" manualmente en el ERP.
-  let _latestCatalogInsumos = null;
-
-  function mostrarVentanaSyncInsumos(cambios, totalCount) {
-    const existing = document.getElementById('modal-sync-insumos-rt');
-    if (existing) existing.remove();
-
-    const overlay = document.createElement('div');
-    overlay.id = 'modal-sync-insumos-rt';
-    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(20,18,15,.55);z-index:10050;display:flex;align-items:center;justify-content:center;padding:16px';
-
-    const card = document.createElement('div');
-    card.style.cssText = 'background:var(--surface,#fff);color:var(--ink,#1e1c18);border-radius:10px;max-width:460px;width:100%;box-shadow:0 16px 48px rgba(0,0,0,.35);border:1px solid var(--border,#e2ddd5);overflow:hidden';
-
-    const header = document.createElement('div');
-    header.style.cssText = 'padding:16px 20px;border-bottom:1px solid var(--border,#e2ddd5);display:flex;align-items:center;justify-content:space-between;background:rgba(90,122,92,.08)';
-    const title = document.createElement('div');
-    title.style.cssText = 'font-weight:700;font-size:15px';
-    title.textContent = '🧪 Insumos actualizados desde FormuLab';
-    const closeX = document.createElement('button');
-    closeX.type = 'button';
-    closeX.textContent = '✕';
-    closeX.style.cssText = 'background:none;border:none;font-size:16px;cursor:pointer;color:var(--ink-soft,#666);padding:2px 6px';
-    closeX.onclick = () => overlay.remove();
-    header.appendChild(title);
-    header.appendChild(closeX);
-
-    const body = document.createElement('div');
-    body.style.cssText = 'padding:16px 20px;font-size:13px;line-height:1.45;max-height:55vh;overflow-y:auto';
-    const intro = document.createElement('p');
-    intro.style.cssText = 'margin:0 0 10px 0;color:var(--ink-soft,#555)';
-    intro.textContent = `Se sincronizó automáticamente el catálogo (${totalCount} insumos).`;
-    body.appendChild(intro);
-
-    if (Array.isArray(cambios) && cambios.length > 0) {
-      const list = document.createElement('ul');
-      list.style.cssText = 'margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px';
-      cambios.slice(0, 12).forEach(msg => {
-        const li = document.createElement('li');
-        li.textContent = msg;
-        list.appendChild(li);
-      });
-      if (cambios.length > 12) {
-        const more = document.createElement('li');
-        more.style.color = 'var(--ink-soft,#666)';
-        more.textContent = `...y ${cambios.length - 12} cambio(s) más.`;
-        list.appendChild(more);
-      }
-      body.appendChild(list);
-    }
-
-    const footer = document.createElement('div');
-    footer.style.cssText = 'padding:12px 20px;border-top:1px solid var(--border,#e2ddd5);display:flex;justify-content:flex-end;gap:8px';
-    const btnVer = document.createElement('button');
-    btnVer.type = 'button';
-    btnVer.className = 'btn btn-secondary btn-sm';
-    btnVer.textContent = 'Ver Insumos';
-    btnVer.onclick = () => { nav('insumos'); overlay.remove(); };
-    const btnOk = document.createElement('button');
-    btnOk.type = 'button';
-    btnOk.className = 'btn btn-primary btn-sm';
-    btnOk.textContent = 'Entendido';
-    btnOk.onclick = () => overlay.remove();
-    footer.appendChild(btnVer);
-    footer.appendChild(btnOk);
-
-    card.appendChild(header);
-    card.appendChild(body);
-    card.appendChild(footer);
-    overlay.appendChild(card);
-    overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
-    document.body.appendChild(overlay);
-  }
-
   if (_currentRole !== 'distribuidor' && typeof _db !== 'undefined' && _db) {
     let _insumosRealtimeInit = false;
     try {
@@ -14884,46 +15226,14 @@ async function initApp() {
           cleanList.push(normalizeInsumoForERP(item, existingMap.get(key) || null));
         });
 
-        _latestCatalogInsumos = cleanList;
-
         const prevSig = JSON.stringify((DB.insumos || []).map(x => `${x.sku}|${x.commercial_name}|${x.stock}|${x.last_unit_cost}`));
         const nextSig = JSON.stringify(cleanList.map(x => `${x.sku}|${x.commercial_name}|${x.stock}|${x.last_unit_cost}`));
         if (prevSig !== nextSig) {
-          const cambios = [];
-          const nextKeys = new Set();
-          cleanList.forEach(n => {
-            const k = String(n.sku || n.code || '').trim().toUpperCase();
-            nextKeys.add(k);
-            const prev = existingMap.get(k);
-            const label = n.commercial_name || n.sku;
-            const unit = n.cost_unit ? ` ${n.cost_unit}` : '';
-            if (!prev) {
-              cambios.push(`Nuevo: ${label} (${n.stock}${unit})`);
-            } else {
-              if (Number(prev.stock) !== Number(n.stock)) {
-                cambios.push(`${label}: stock ${prev.stock}${unit} → ${n.stock}${unit}`);
-              }
-              if (Number(prev.last_unit_cost) !== Number(n.last_unit_cost)) {
-                cambios.push(`${label}: costo ${fmt(prev.last_unit_cost)} → ${fmt(n.last_unit_cost)}`);
-              }
-            }
-          });
-          if (existingMap.size > 0) {
-            existingMap.forEach((prev, k) => {
-              if (!nextKeys.has(k)) {
-                cambios.push(`Eliminado: ${prev.commercial_name || prev.sku}`);
-              }
-            });
-          }
-
           DB.insumos = cleanList;
-          try {
-            localStorage.setItem('frescura_db', JSON.stringify(DB));
-          } catch (e) {}
           const activePage = document.querySelector('.nav-item.active')?.getAttribute('onclick')?.match(/'(\w+)'/)?.[1] || '';
           if (activePage === 'insumos') renderInsumos();
           if (_insumosRealtimeInit) {
-            mostrarVentanaSyncInsumos(cambios, cleanList.length);
+            showAdminToast(`🧪 Catálogo de insumos actualizado en tiempo real (${cleanList.length} materias primas)`);
           }
         }
         _insumosRealtimeInit = true;
@@ -14954,18 +15264,14 @@ async function initApp() {
         DB = remoteData;
         if (!Array.isArray(DB.muestras)) DB.muestras = [];
         if (!Array.isArray(DB.devoluciones)) DB.devoluciones = [];
-        if (Array.isArray(_latestCatalogInsumos) && _latestCatalogInsumos.length > 0) {
-          DB.insumos = _latestCatalogInsumos;
-        } else if (!Array.isArray(DB.insumos)) {
-          DB.insumos = [];
-        }
+        if (!Array.isArray(DB.insumos)) DB.insumos = [];
         if (!Array.isArray(DB.lotes_produccion)) DB.lotes_produccion = [];
         if (!Array.isArray(DB.archivos_anuales)) DB.archivos_anuales = [];
         if (typeof initFifoLotesAll === 'function') initFifoLotesAll(DB);
         if (typeof syncAllKitDerivedStocks === 'function') syncAllKitDerivedStocks();
         recalcCashbackHistorico();
         try {
-          localStorage.setItem('frescura_db', JSON.stringify(DB));
+          localStorage.setItem('frescura_db', rawDoc.data);
           localStorage.setItem('frescura_db_updated', String(_lastCloudSync));
         } catch (e) {}
 
