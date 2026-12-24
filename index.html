@@ -14785,6 +14785,79 @@ async function initApp() {
 
   // ── Listener en tiempo real: catálogo de insumos sincronizado desde FormuLab (insumos/catalogo) ──
   // Elimina la necesidad de pulsar "Sincronizar desde Servidor API" manualmente en el ERP.
+  let _latestCatalogInsumos = null;
+
+  function mostrarVentanaSyncInsumos(cambios, totalCount) {
+    const existing = document.getElementById('modal-sync-insumos-rt');
+    if (existing) existing.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'modal-sync-insumos-rt';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(20,18,15,.55);z-index:10050;display:flex;align-items:center;justify-content:center;padding:16px';
+
+    const card = document.createElement('div');
+    card.style.cssText = 'background:var(--surface,#fff);color:var(--ink,#1e1c18);border-radius:10px;max-width:460px;width:100%;box-shadow:0 16px 48px rgba(0,0,0,.35);border:1px solid var(--border,#e2ddd5);overflow:hidden';
+
+    const header = document.createElement('div');
+    header.style.cssText = 'padding:16px 20px;border-bottom:1px solid var(--border,#e2ddd5);display:flex;align-items:center;justify-content:space-between;background:rgba(90,122,92,.08)';
+    const title = document.createElement('div');
+    title.style.cssText = 'font-weight:700;font-size:15px';
+    title.textContent = '🧪 Insumos actualizados desde FormuLab';
+    const closeX = document.createElement('button');
+    closeX.type = 'button';
+    closeX.textContent = '✕';
+    closeX.style.cssText = 'background:none;border:none;font-size:16px;cursor:pointer;color:var(--ink-soft,#666);padding:2px 6px';
+    closeX.onclick = () => overlay.remove();
+    header.appendChild(title);
+    header.appendChild(closeX);
+
+    const body = document.createElement('div');
+    body.style.cssText = 'padding:16px 20px;font-size:13px;line-height:1.45;max-height:55vh;overflow-y:auto';
+    const intro = document.createElement('p');
+    intro.style.cssText = 'margin:0 0 10px 0;color:var(--ink-soft,#555)';
+    intro.textContent = `Se sincronizó automáticamente el catálogo (${totalCount} insumos).`;
+    body.appendChild(intro);
+
+    if (Array.isArray(cambios) && cambios.length > 0) {
+      const list = document.createElement('ul');
+      list.style.cssText = 'margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px';
+      cambios.slice(0, 12).forEach(msg => {
+        const li = document.createElement('li');
+        li.textContent = msg;
+        list.appendChild(li);
+      });
+      if (cambios.length > 12) {
+        const more = document.createElement('li');
+        more.style.color = 'var(--ink-soft,#666)';
+        more.textContent = `...y ${cambios.length - 12} cambio(s) más.`;
+        list.appendChild(more);
+      }
+      body.appendChild(list);
+    }
+
+    const footer = document.createElement('div');
+    footer.style.cssText = 'padding:12px 20px;border-top:1px solid var(--border,#e2ddd5);display:flex;justify-content:flex-end;gap:8px';
+    const btnVer = document.createElement('button');
+    btnVer.type = 'button';
+    btnVer.className = 'btn btn-secondary btn-sm';
+    btnVer.textContent = 'Ver Insumos';
+    btnVer.onclick = () => { nav('insumos'); overlay.remove(); };
+    const btnOk = document.createElement('button');
+    btnOk.type = 'button';
+    btnOk.className = 'btn btn-primary btn-sm';
+    btnOk.textContent = 'Entendido';
+    btnOk.onclick = () => overlay.remove();
+    footer.appendChild(btnVer);
+    footer.appendChild(btnOk);
+
+    card.appendChild(header);
+    card.appendChild(body);
+    card.appendChild(footer);
+    overlay.appendChild(card);
+    overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
+    document.body.appendChild(overlay);
+  }
+
   if (_currentRole !== 'distribuidor' && typeof _db !== 'undefined' && _db) {
     let _insumosRealtimeInit = false;
     try {
@@ -14811,14 +14884,46 @@ async function initApp() {
           cleanList.push(normalizeInsumoForERP(item, existingMap.get(key) || null));
         });
 
+        _latestCatalogInsumos = cleanList;
+
         const prevSig = JSON.stringify((DB.insumos || []).map(x => `${x.sku}|${x.commercial_name}|${x.stock}|${x.last_unit_cost}`));
         const nextSig = JSON.stringify(cleanList.map(x => `${x.sku}|${x.commercial_name}|${x.stock}|${x.last_unit_cost}`));
         if (prevSig !== nextSig) {
+          const cambios = [];
+          const nextKeys = new Set();
+          cleanList.forEach(n => {
+            const k = String(n.sku || n.code || '').trim().toUpperCase();
+            nextKeys.add(k);
+            const prev = existingMap.get(k);
+            const label = n.commercial_name || n.sku;
+            const unit = n.cost_unit ? ` ${n.cost_unit}` : '';
+            if (!prev) {
+              cambios.push(`Nuevo: ${label} (${n.stock}${unit})`);
+            } else {
+              if (Number(prev.stock) !== Number(n.stock)) {
+                cambios.push(`${label}: stock ${prev.stock}${unit} → ${n.stock}${unit}`);
+              }
+              if (Number(prev.last_unit_cost) !== Number(n.last_unit_cost)) {
+                cambios.push(`${label}: costo ${fmt(prev.last_unit_cost)} → ${fmt(n.last_unit_cost)}`);
+              }
+            }
+          });
+          if (existingMap.size > 0) {
+            existingMap.forEach((prev, k) => {
+              if (!nextKeys.has(k)) {
+                cambios.push(`Eliminado: ${prev.commercial_name || prev.sku}`);
+              }
+            });
+          }
+
           DB.insumos = cleanList;
+          try {
+            localStorage.setItem('frescura_db', JSON.stringify(DB));
+          } catch (e) {}
           const activePage = document.querySelector('.nav-item.active')?.getAttribute('onclick')?.match(/'(\w+)'/)?.[1] || '';
           if (activePage === 'insumos') renderInsumos();
           if (_insumosRealtimeInit) {
-            showAdminToast(`🧪 Catálogo de insumos actualizado en tiempo real (${cleanList.length} materias primas)`);
+            mostrarVentanaSyncInsumos(cambios, cleanList.length);
           }
         }
         _insumosRealtimeInit = true;
@@ -14849,14 +14954,18 @@ async function initApp() {
         DB = remoteData;
         if (!Array.isArray(DB.muestras)) DB.muestras = [];
         if (!Array.isArray(DB.devoluciones)) DB.devoluciones = [];
-        if (!Array.isArray(DB.insumos)) DB.insumos = [];
+        if (Array.isArray(_latestCatalogInsumos) && _latestCatalogInsumos.length > 0) {
+          DB.insumos = _latestCatalogInsumos;
+        } else if (!Array.isArray(DB.insumos)) {
+          DB.insumos = [];
+        }
         if (!Array.isArray(DB.lotes_produccion)) DB.lotes_produccion = [];
         if (!Array.isArray(DB.archivos_anuales)) DB.archivos_anuales = [];
         if (typeof initFifoLotesAll === 'function') initFifoLotesAll(DB);
         if (typeof syncAllKitDerivedStocks === 'function') syncAllKitDerivedStocks();
         recalcCashbackHistorico();
         try {
-          localStorage.setItem('frescura_db', rawDoc.data);
+          localStorage.setItem('frescura_db', JSON.stringify(DB));
           localStorage.setItem('frescura_db_updated', String(_lastCloudSync));
         } catch (e) {}
 
