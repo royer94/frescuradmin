@@ -9189,6 +9189,67 @@ async function enviarSiguienteNavidadWA() {
   showAdminToast(`🎄 Abriendo WhatsApp para ${next.nombre} (tarjeta copiada para pegar con Ctrl+V)`, 4500);
 }
 
+function enviarLoteNavidadWA(cantidad = 5) {
+  const all = _getClientesNavidadFiltrados(true);
+  const sent = _getNavidadSentSet();
+  const lote = all.filter(c => !sent.has(c.tel)).slice(0, cantidad);
+  if (!lote.length) {
+    showAdminToast('🎉 ¡Ya no quedan clientes pendientes en este filtro!');
+    return;
+  }
+  copiarTarjetaNavidadImagen(true);
+  let abiertos = 0;
+  let bloqueados = 0;
+  lote.forEach(c => {
+    const win = window.open(_buildNavidadWaUrl(c), '_blank', 'noopener');
+    if (win) {
+      sent.add(c.tel);
+      abiertos++;
+    } else {
+      bloqueados++;
+    }
+  });
+  if (abiertos > 0) {
+    _saveNavidadSentSet(sent);
+    renderListaNavidadWA();
+  }
+  if (bloqueados > 0) {
+    showAdminToast(`⚠️ Se abrieron ${abiertos} chat(s) y el navegador bloqueó ${bloqueados}. Permite ventanas emergentes (pop-ups) para este sitio en la barra de direcciones.`, 8000);
+  } else {
+    showAdminToast(`⚡ Lote de ${abiertos} chats abierto. En cada pestaña espera 1s la vista previa y presiona Enter → Ctrl+W.`, 6000);
+  }
+}
+
+function exportarContactosNavidadVCF() {
+  const list = _getClientesNavidadFiltrados(false);
+  if (!list.length) { showAdminToast('ℹ️ No hay clientes con teléfono válido en este filtro.'); return; }
+  const escVcf = s => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, ' ');
+  const cards = list.map(c => {
+    const fullName = escVcf(c.nombre);
+    const city = escVcf(c.ciudad);
+    const lines = [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      `FN:${fullName} (FN)`,
+      `N:${fullName};;;;`,
+      `TEL;TYPE=CELL:+${c.tel}`,
+      'ORG:Cliente Frescura Natural'
+    ];
+    if (city) lines.push(`ADR;TYPE=HOME:;;;${city};;;Colombia`);
+    lines.push('NOTE:Cliente importado desde Frescura Natural ERP');
+    lines.push('END:VCARD');
+    return lines.join('\r\n');
+  }).join('\r\n');
+
+  const blob = new Blob([cards], { type: 'text/vcard;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `clientes-frescura-natural-${new Date().getFullYear()}.vcf`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  showAdminToast(`📇 Descargados ${list.length} contactos (.vcf). Ábrelo en tu celular para guardarlos y crear tu Lista de Difusión.`, 6000);
+}
+
 function exportarClientesNavidadCSV() {
   const list = getClientesNavidadWA();
   const sent = _getNavidadSentSet();
@@ -9299,8 +9360,11 @@ function openModalNavidadWA() {
         <!-- Columna derecha: Lista de clientes y envío rápido -->
         <div style="display:flex;flex-direction:column;min-height:0">
           <div id="nav-wa-progress" style="margin-bottom:10px"></div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-            <button type="button" class="btn btn-primary" style="flex:1;background:#25D366;border-color:#25D366;font-weight:600" onclick="enviarSiguienteNavidadWA()">🚀 Enviar al Siguiente Pendiente</button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+            <button type="button" class="btn btn-primary btn-sm" style="flex:1;min-width:165px;background:#25D366;border-color:#25D366;font-weight:600" onclick="enviarSiguienteNavidadWA()">🚀 Siguiente (1)</button>
+            <button type="button" class="btn btn-secondary btn-sm" style="border-color:#25D366;color:#128C7E;font-weight:600" onclick="enviarLoteNavidadWA(5)" title="Abrir los siguientes 5 clientes en pestañas de WhatsApp Web">⚡ Lote 5</button>
+            <button type="button" class="btn btn-secondary btn-sm" style="border-color:#25D366;color:#128C7E;font-weight:600" onclick="enviarLoteNavidadWA(10)" title="Abrir los siguientes 10 clientes en pestañas de WhatsApp Web">⚡ Lote 10</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="exportarContactosNavidadVCF()" title="Descargar contactos en formato .vcf para importar al celular y crear Lista de Difusión">📇 .vcf</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="exportarClientesNavidadCSV()" title="Exportar lista con enlaces WA a CSV">⬇️ CSV</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="reiniciarEnviadosNavidadWA()" title="Reiniciar marcas de enviado">🔄</button>
           </div>
