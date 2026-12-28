@@ -13401,9 +13401,14 @@ function calcComision(total) {
   return { pct: pctRedondeado, val: total * (pctRedondeado / 100) };
 }
 
-// Ventas acumuladas del mes en curso para un distribuidor (sobre pedidos confirmados)
+// Ventas acumuladas del mes para un distribuidor (usa pedidos_dist de Firestore como fuente única de verdad, igual que Cierre Mensual y PDF)
 function ventasMensualesDistribuidor(distId, mesStr) {
   const mes = mesStr || today().slice(0,7);
+  if (typeof _pedidosDistCache !== 'undefined' && Array.isArray(_pedidosDistCache) && _pedidosDistCache.length > 0) {
+    return _pedidosDistCache
+      .filter(p => p.dist_id === distId && p.estado_pago === 'confirmado' && String(p.fecha || '').startsWith(mes))
+      .reduce((a, p) => a + (p.subtotal_productos != null ? Number(p.subtotal_productos) : ((Number(p.total) || 0) - (Number(p.flete) || 0))), 0);
+  }
   return DB.ventas.filter(v => v.dist_id === distId && v.estado_pago === 'confirmado' && (v.fecha||'').startsWith(mes))
     .reduce((a,v) => a + (v.subtotal_productos != null ? v.subtotal_productos : ((v.total_pagado||0) - (v.costo_envio||0))), 0);
 }
@@ -14476,7 +14481,11 @@ async function renderDistribuidores() {
 
     const confirmados = dPedidos.filter(p => p.estado_pago === 'confirmado');
     const total = confirmados.reduce((a,p) => a + (p.total||0), 0);
-    const comMesActual = calcComisionMensualDistribuidor(d.id); // vigente hoy, mes en curso
+    const totalComHistorico = confirmados.reduce((a, p) => {
+      const pCom = calcComisionMensualDistribuidor(d.id, (p.fecha||'').slice(0,7));
+      const sub = (p.subtotal_productos != null) ? Number(p.subtotal_productos) : ((Number(p.total)||0) - (Number(p.flete)||0));
+      return a + Math.round(sub * (pCom.pct / 100));
+    }, 0);
 
     const pedidosHTML = dPedidos.length === 0
       ? '<tr><td colspan="9" style="text-align:center;color:var(--ink3);font-style:italic;padding:12px">Sin pedidos registrados</td></tr>'
@@ -14576,7 +14585,7 @@ async function renderDistribuidores() {
             <tfoot><tr style="background:var(--bg2)">
               <td colspan="3" style="padding:8px 20px;font-weight:600">TOTAL (histórico)</td>
               <td style="font-weight:600">${fmt(total)}</td>
-              <td style="font-weight:600;color:var(--sage)" title="Comisión vigente según ventas acumuladas de este mes: ${fmt(comMesActual.totalMes)}">${fmt(comMesActual.val)} (${comMesActual.pct}% · este mes)</td>
+              <td style="font-weight:600;color:var(--sage)" title="Suma histórica de comisiones calculadas por mes">${fmt(totalComHistorico)} <span style="font-size:10.5px;font-weight:400;color:var(--ink3)">(acum. histórico)</span></td>
               <td colspan="4"></td>
             </tfoot>
           </table>
