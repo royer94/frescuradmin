@@ -4399,8 +4399,16 @@ function getPedidosAtrasadosEnvio() {
   const preparando = [];
   const enviado = [];
   (DB.ventas || []).forEach(v => {
+    if (!v || !v.id) return;
     const st = v.estado_envio || 'preparando';
     if (st === 'entregado' || st === 'cancelado') return;
+    const stPago = String(v.estado_pago || '').toLowerCase();
+    if (stPago === 'cancelado' || stPago === 'rechazado' || stPago === 'anulado') return;
+    const montoNeto = Number(typeof ventaNeta === 'function' ? ventaNeta(v) : (v.subtotal_productos ?? v.total_pagado ?? 0)) || 0;
+    const totalPag = Number(v.total_pagado) || 0;
+    const tieneDetalle = (typeof getVentaDetalle === 'function' ? getVentaDetalle(v.id).length : 0) > 0;
+    // Ignorar ventas fantasma/vacías sin valor ni productos asociados
+    if (montoNeto <= 0 && totalPag <= 0 && !tieneDetalle) return;
     if (!v.fecha || !/^\d{4}-\d{2}-\d{2}/.test(v.fecha)) return;
     const [y, m, d] = v.fecha.slice(0, 10).split('-').map(Number);
     const fechaV = new Date(y, m - 1, d);
@@ -4424,15 +4432,16 @@ function abrirModalPedidosAtrasados() {
   overlay.id = 'modal-atrasados-envio';
   overlay.style.cssText = 'position:fixed;inset:0;background:rgba(20,18,15,.55);z-index:10040;display:flex;align-items:center;justify-content:center;padding:16px';
   overlay.innerHTML = `
-    <div style="background:var(--surface);color:var(--ink);border:1px solid var(--border);border-radius:10px;max-width:680px;width:100%;max-height:82vh;display:flex;flex-direction:column;box-shadow:0 12px 32px rgba(0,0,0,.28)">
+    <div style="background:var(--surface);color:var(--ink);border:1px solid var(--border);border-radius:10px;max-width:740px;width:100%;max-height:82vh;display:flex;flex-direction:column;box-shadow:0 12px 32px rgba(0,0,0,.28)">
       <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">
         <span style="font-weight:600;font-size:15px">🚚 Pedidos atrasados en envío (${rows.length})</span>
         <button class="btn btn-xs btn-secondary" onclick="document.getElementById('modal-atrasados-envio')?.remove()">✕</button>
       </div>
-      <div style="padding:14px 20px;overflow-y:auto">
+      <div style="padding:14px 16px;overflow-y:auto;-webkit-overflow-scrolling:touch">
         ${rows.length === 0 ? '<div class="empty"><p>¡Todos los envíos están al día!</p></div>' : `
+          <div style="overflow-x:auto;-webkit-overflow-scrolling:touch">
           <table>
-            <thead><tr><th>ID</th><th>Fecha</th><th>Cliente</th><th>Estado</th><th>Atraso</th><th></th></tr></thead>
+            <thead><tr><th>ID</th><th>Fecha</th><th>Cliente</th><th>Valor</th><th>Estado</th><th>Atraso</th><th></th></tr></thead>
             <tbody>
               ${rows.map(({ v, dias }) => {
                 const c = getCliente(v.id_cliente);
@@ -4440,20 +4449,24 @@ function abrirModalPedidosAtrasados() {
                 const badge = st === 'preparando'
                   ? '<span class="badge badge-gold">📦 Preparando</span>'
                   : '<span class="badge badge-blue">🚚 Enviado</span>';
+                const vidEsc = escapeHtml(v.id);
                 return `<tr>
-                  <td class="text-mono text-sm">${escapeHtml(v.id)}</td>
-                  <td>${escapeHtml(v.fecha)}</td>
+                  <td class="text-mono text-sm" style="white-space:nowrap">${vidEsc}</td>
+                  <td style="white-space:nowrap">${escapeHtml(v.fecha)}</td>
                   <td><div class="fw-600">${escapeHtml(c?.nombre || '—')}</div>${v.numero_guia ? `<div style="font-size:11px;color:var(--ink3)">${escapeHtml(v.transportadora || '')} #${escapeHtml(v.numero_guia)}</div>` : ''}</td>
+                  <td class="fw-600" style="white-space:nowrap">${fmt(ventaNeta(v))}</td>
                   <td>${badge}</td>
-                  <td><span class="badge badge-red">${dias} día${dias === 1 ? '' : 's'}</span></td>
+                  <td style="white-space:nowrap"><span class="badge badge-red">${dias} día${dias === 1 ? '' : 's'}</span></td>
                   <td style="white-space:nowrap">
-                    <button class="btn btn-xs btn-secondary" onclick="document.getElementById('modal-atrasados-envio')?.remove();editVenta('${v.id}')" title="Editar venta">✏️</button>
-                    <button class="btn btn-xs btn-primary" onclick="document.getElementById('modal-atrasados-envio')?.remove();cycleEnvio('${v.id}')" title="Avanzar estado de envío">${st === 'preparando' ? '🚚 Enviar' : '✅ Entregado'}</button>
+                    <button class="btn btn-xs btn-secondary" onclick="document.getElementById('modal-atrasados-envio')?.remove();editVenta('${vidEsc}')" title="Editar venta">✏️</button>
+                    <button class="btn btn-xs btn-primary" onclick="document.getElementById('modal-atrasados-envio')?.remove();cycleEnvio('${vidEsc}')" title="Avanzar estado de envío">${st === 'preparando' ? '🚚 Enviar' : '✅ Entregado'}</button>
+                    <button class="btn btn-xs btn-danger" onclick="document.getElementById('modal-atrasados-envio')?.remove();deleteVenta('${vidEsc}');if(document.getElementById('page-dashboard')?.classList.contains('active'))renderDashboard();" title="Eliminar registro">🗑</button>
                   </td>
                 </tr>`;
               }).join('')}
             </tbody>
-          </table>`}
+          </table>
+          </div>`}
       </div>
     </div>`;
   overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
