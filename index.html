@@ -716,6 +716,68 @@ html, body {
 @keyframes admin-toast-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
 .nav-item{position:relative}
 .nav-item .nav-dot{position:absolute;top:10px;right:14px;width:8px;height:8px;border-radius:50%;background:var(--sage);box-shadow:0 0 0 2px var(--surface)}
+
+/* ── Transiciones suaves y ligeras (GPU-composited, sin afectar rendimiento) ── */
+:root{--ease-ui:cubic-bezier(0.22,1,0.36,1)}
+@keyframes fn-page-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+@keyframes fn-fade-in{from{opacity:0}to{opacity:1}}
+@keyframes fn-modal-in{from{opacity:0;transform:translateY(10px) scale(0.985)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes fn-sheet-in{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:translateY(0)}}
+
+/* Botones: propiedades explícitas + feedback táctil */
+.btn,.ai-btn,.export-btn,.ai-quick,.mobile-menu-btn,.sidebar-close-btn,.modal-close,.ai-close{
+  transition:transform .16s var(--ease-ui),background-color .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease;
+}
+.btn:active,.ai-btn:active,.export-btn:active,.ai-quick:active,.mobile-menu-btn:active,.sidebar-close-btn:active,.modal-close:active,.ai-close:active{
+  transform:scale(0.97);
+}
+.btn:focus-visible,.ai-btn:focus-visible,.export-btn:focus-visible,.ai-quick:focus-visible,.mobile-menu-btn:focus-visible,.sidebar-close-btn:focus-visible,.modal-close:focus-visible,.nav-item:focus-visible,.mobile-tab:focus-visible{
+  outline:2px solid var(--sage);
+  outline-offset:2px;
+}
+@media(hover:hover) and (pointer:fine){
+  .btn-primary:hover,.ai-btn:hover{transform:translateY(-1px);box-shadow:0 4px 12px rgba(42,74,42,.22)}
+  .btn-secondary:hover,.btn-gold:hover,.btn-danger:hover,.ai-quick:hover{transform:translateY(-1px);box-shadow:0 2px 8px rgba(0,0,0,.07)}
+  .export-btn:hover{transform:translateY(-1px)}
+  .modal-close:hover,.sidebar-close-btn:hover{transform:scale(1.06)}
+  .nav-item:hover{transform:translateX(3px)}
+  .nav-item:hover .icon{transform:scale(1.08)}
+}
+
+/* Menú lateral y barra inferior móvil */
+.nav-item{
+  transition:background-color .16s ease,color .16s ease,border-color .16s ease,transform .16s var(--ease-ui);
+}
+.nav-item .icon{
+  transition:transform .16s var(--ease-ui);
+}
+.nav-item.active .icon{transform:scale(1.06)}
+.nav-item:active{transform:scale(0.985)}
+.mobile-tab{
+  transition:color .16s ease,transform .15s var(--ease-ui);
+}
+.mobile-tab:active{transform:scale(0.93)}
+.mobile-tab .mob-tab-icon{transition:transform .18s var(--ease-ui)}
+.mobile-tab.active .mob-tab-icon{transform:translateY(-1px) scale(1.06)}
+#sidebar-backdrop.open{animation:fn-fade-in .2s ease-out}
+
+/* Transición suave al cambiar de página y abrir modales */
+.page.active{animation:fn-page-in .22s var(--ease-ui)}
+.modal-overlay.open{animation:fn-fade-in .18s ease-out}
+.modal-overlay.open .modal{animation:fn-modal-in .22s var(--ease-ui)}
+@media(max-width:768px){
+  .modal-overlay.open .modal{animation:fn-sheet-in .24s var(--ease-ui)}
+}
+
+/* Respeta preferencia del sistema para movimiento reducido */
+@media(prefers-reduced-motion:reduce){
+  .btn,.ai-btn,.export-btn,.ai-quick,.mobile-menu-btn,.sidebar-close-btn,.modal-close,.ai-close,.nav-item,.nav-item .icon,.mobile-tab,.mobile-tab .mob-tab-icon,.sidebar,.ai-panel,#sidebar-backdrop{
+    transition:none!important;
+  }
+  .page.active,.modal-overlay.open,.modal-overlay.open .modal,#sidebar-backdrop.open,.admin-toast{
+    animation:none!important;
+  }
+}
 </style>
 <!-- Firebase SDK -->
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
