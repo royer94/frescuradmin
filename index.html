@@ -4225,50 +4225,74 @@ async function verificarRecordatorioComisionesPendientes(showToast = false) {
     const day = now.getDate();
     const lastDay = new Date(y, m, 0).getDate();
     const daysLeft = lastDay - day;
-    if (daysLeft > 3) {
-      window._alertaComisionesPendientes = null;
-      return null;
-    }
     const curYM = `${y}-${String(m).padStart(2, '0')}`;
+    const enVentanaCierre = daysLeft <= 3;
+
     let pedidos = [];
     if (typeof _pedidosDistCache !== 'undefined' && Array.isArray(_pedidosDistCache) && _pedidosDistCache.length > 0) {
-      pedidos = _pedidosDistCache.filter(p => p.estado_pago === 'confirmado' && String(p.fecha || '').startsWith(curYM));
+      pedidos = _pedidosDistCache.filter(p => p.estado_pago === 'confirmado');
     } else if (typeof _db !== 'undefined' && _db) {
       const snap = await _db.collection('pedidos_dist').where('estado_pago', '==', 'confirmado').get();
-      pedidos = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(p => String(p.fecha || '').startsWith(curYM));
+      pedidos = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     }
     if (!pedidos.length) {
       window._alertaComisionesPendientes = null;
       quitarNavDot('distribuidores');
       return null;
     }
-    const porDist = {};
+
+    // Agrupar por (dist_id, mes) para aplicar el tramo exacto de cada mes e incluir saldos pendientes de meses anteriores
+    const porDistMes = {};
     pedidos.forEach(p => {
       const did = p.dist_id || 'sin_id';
-      if (!porDist[did]) porDist[did] = [];
-      porDist[did].push(p);
+      const mes = String(p.fecha || '').slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(mes)) return;
+      const key = `${did}||${mes}`;
+      if (!porDistMes[key]) porDistMes[key] = { did, mes, arr: [] };
+      porDistMes[key].arr.push(p);
     });
+
     let totalPendiente = 0;
-    let numDistribuidores = 0;
+    const distsConPendiente = new Set();
+    const mesesConPendiente = new Set();
     let numPedidos = 0;
-    Object.values(porDist).forEach(arr => {
-      const totalMes = arr.reduce((a, p) => a + (Number(p.total) || 0), 0);
+
+    Object.values(porDistMes).forEach(({ did, mes, arr }) => {
+      // Incluir meses anteriores siempre (ya vencidos) y el mes actual cuando faltan <= 3 días
+      if (mes > curYM) return;
+      if (mes === curYM && !enVentanaCierre) return;
+      const subOf = p => (p.subtotal_productos != null) ? Number(p.subtotal_productos) : ((Number(p.total) || 0) - (Number(p.flete) || 0));
+      const totalMes = arr.reduce((a, p) => a + subOf(p), 0);
       const com = typeof calcComision === 'function' ? calcComision(totalMes) : { pct: 0 };
       const pend = arr.filter(p => p.comision_pagada !== true);
       if (!pend.length || !com.pct) return;
-      const montoDist = Math.round(pend.reduce((a, p) => a + (Number(p.total) || 0) * com.pct / 100, 0));
-      if (montoDist > 0) {
-        totalPendiente += montoDist;
-        numDistribuidores++;
+      const montoDistMes = Math.round(pend.reduce((a, p) => a + subOf(p) * com.pct / 100, 0));
+      if (montoDistMes > 0) {
+        totalPendiente += montoDistMes;
+        distsConPendiente.add(did);
+        mesesConPendiente.add(mes);
         numPedidos += pend.length;
       }
     });
+
+    const numDistribuidores = distsConPendiente.size;
+    const mesesOrdenados = [...mesesConPendiente].sort();
     if (totalPendiente > 0) {
-      window._alertaComisionesPendientes = { ym: curYM, daysLeft, totalPendiente, numDistribuidores, numPedidos };
+      window._alertaComisionesPendientes = {
+        ym: mesesOrdenados.join(', '),
+        meses: mesesOrdenados,
+        enVentanaCierre,
+        daysLeft,
+        totalPendiente,
+        numDistribuidores,
+        numPedidos
+      };
       marcarNavDot('distribuidores');
       if (showToast) {
-        const diasTxt = daysLeft === 0 ? '¡Hoy cierra el mes!' : `Faltan ${daysLeft} día${daysLeft === 1 ? '' : 's'} para cierre de mes`;
-        showAdminToast(`💸 ${diasTxt}: ${fmt(totalPendiente)} en comisiones pendientes (${numDistribuidores} dist.)`, 8000);
+        const diasTxt = enVentanaCierre
+          ? (daysLeft === 0 ? '¡Hoy cierra el mes!' : `Faltan ${daysLeft} día${daysLeft === 1 ? '' : 's'} para cierre de mes`)
+          : 'Comisiones pendientes de meses anteriores';
+        showAdminToast(`💸 ${diasTxt}: ${fmt(totalPendiente)} pendientes (${numPedidos} ped. · ${numDistribuidores} dist.)`, 8000);
       }
       if (document.getElementById('page-dashboard')?.classList.contains('active')) {
         renderDashboard();
@@ -4403,11 +4427,13 @@ function renderDashboard() {
   const alertsHTML = [];
   const alCom = window._alertaComisionesPendientes;
   if (alCom && alCom.totalPendiente > 0) {
-    const diasTxt = alCom.daysLeft === 0
-      ? '¡Hoy es el último día del mes!'
-      : `Faltan <strong>${alCom.daysLeft} día${alCom.daysLeft === 1 ? '' : 's'}</strong> para terminar el mes`;
+    const diasTxt = alCom.enVentanaCierre
+      ? (alCom.daysLeft === 0
+        ? '¡Hoy es el último día del mes!'
+        : `Faltan <strong>${alCom.daysLeft} día${alCom.daysLeft === 1 ? '' : 's'}</strong> para terminar el mes`)
+      : 'Tienes comisiones pendientes de meses anteriores';
     alertsHTML.push(`<div class="alert-strip alert-danger" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-      <span>💸 <strong>Recordatorio de pago de comisiones:</strong> ${diasTxt} y hay <strong>${fmt(alCom.totalPendiente)}</strong> pendientes por pagar a <strong>${alCom.numDistribuidores}</strong> distribuidor${alCom.numDistribuidores === 1 ? '' : 'es'} (${alCom.numPedidos} pedido${alCom.numPedidos === 1 ? '' : 's'} de ${alCom.ym}).</span>
+      <span>💸 <strong>Recordatorio de pago de comisiones:</strong> ${diasTxt} y hay <strong>${fmt(alCom.totalPendiente)}</strong> pendientes por pagar a <strong>${alCom.numDistribuidores}</strong> distribuidor${alCom.numDistribuidores === 1 ? '' : 'es'} (${alCom.numPedidos} pedido${alCom.numPedidos === 1 ? '' : 's'} · ${alCom.ym}).</span>
       <button class="btn btn-xs btn-primary" onclick="nav('distribuidores')">Revisar y pagar →</button>
     </div>`);
   }
