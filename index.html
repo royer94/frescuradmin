@@ -4042,6 +4042,10 @@ function htmlVentaFila(v) {
 }
 const totalCosto = arr => arr.reduce((a,v)=>a+(v.costo_productos||0),0);
 const totalGastos = arr => arr.reduce((a,g)=>a+(g.monto||0),0);
+// Separación contable: compras de Materia Prima / Empaque son inversión en inventario (ya entran al P&L vía Costo PEPS al vender)
+const esGastoInversionInventario = g => /materia prima|insumo|empaque y materiales/i.test(String(g?.categoria || ''));
+const totalGastosOperativos = arr => (arr || []).filter(g => !esGastoInversionInventario(g)).reduce((a, g) => a + (Number(g.monto) || 0), 0);
+const totalInversionInventario = arr => (arr || []).filter(esGastoInversionInventario).reduce((a, g) => a + (Number(g.monto) || 0), 0);
 
 // ── Dashboard month selector ──────────────────────────────
 window._dashMonth = window._dashMonth || ''; // '' = current month
@@ -4392,7 +4396,8 @@ function renderDashboard() {
   const mg = currentMonthGastos();
   const ingresos = totalVentas(mv);
   const costoV = totalCosto(mv);
-  const gastos = totalGastos(mg);
+  const gastos = totalGastosOperativos(mg);
+  const invMP = totalInversionInventario(mg);
   const margenBruto = ingresos>0?(ingresos-costoV)/ingresos*100:0;
   const utilidadNeta = ingresos-costoV-gastos;
   const ticketProm = mv.length>0?ingresos/mv.length:0;
@@ -4403,7 +4408,7 @@ function renderDashboard() {
   const prevG = DB.gastos.filter(g => g.fecha?.startsWith(prevYM));
   const prevIngresos = totalVentas(prevV);
   const prevCostoV = totalCosto(prevV);
-  const prevGastos = totalGastos(prevG);
+  const prevGastos = totalGastosOperativos(prevG);
   const prevMargen = prevIngresos > 0 ? (prevIngresos - prevCostoV) / prevIngresos * 100 : 0;
   const prevUtilidad = prevIngresos - prevCostoV - prevGastos;
   const prevTicket = prevV.length > 0 ? prevIngresos / prevV.length : 0;
@@ -4423,9 +4428,9 @@ function renderDashboard() {
       ${_momBadgeHTML(margenBruto, prevMargen, { isPts: true, prevHasData: prevIngresos > 0 })}
     </div>
     <div class="kpi-card">
-      <div class="kpi-label">Utilidad Neta</div>
+      <div class="kpi-label">Utilidad Neta Operativa</div>
       <div class="kpi-value ${utilidadNeta>=0?'kpi-up':'kpi-down'}">${fmt(utilidadNeta)}</div>
-      <div class="kpi-sub">Gastos op.: ${fmt(gastos)}</div>
+      <div class="kpi-sub">Gastos op.: ${fmt(gastos)}${invMP > 0 ? ` · Inv. MP: ${fmt(invMP)}` : ''}</div>
       ${_momBadgeHTML(utilidadNeta, prevUtilidad)}
     </div>
     <div class="kpi-card">
@@ -10068,14 +10073,18 @@ async function renderComisionesHistorico() {
 
 function renderReportes() {
   const mv=currentMonthVentas(),mg=currentMonthGastos();
-  const ing=totalVentas(mv),costoV=totalCosto(mv),gastos=totalGastos(mg);
-  const uB=ing-costoV,uN=uB-gastos;
+  const ing=totalVentas(mv),costoV=totalCosto(mv),gastosOp=totalGastosOperativos(mg),invMP=totalInversionInventario(mg),gastosTot=totalGastos(mg);
+  const uB=ing-costoV,uN=uB-gastosOp,cajaMes=ing-gastosTot;
   document.getElementById('pl-body').innerHTML=`<div style="font-size:13px">
     <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border)"><span class="fw-600">Ingresos</span><span class="fw-600 color-sage">${fmt(ing)}</span></div>
-    <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);color:var(--ink3)"><span>— Costo de ventas</span><span>${fmt(costoV)}</span></div>
+    <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);color:var(--ink3)"><span>— Costo de ventas (PEPS)</span><span>${fmt(costoV)}</span></div>
     <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:2px solid var(--border2)"><span class="fw-600">Utilidad Bruta</span><span class="fw-600">${fmt(uB)} (${ing>0?(uB/ing*100).toFixed(1):'0'}%)</span></div>
-    <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);color:var(--ink3)"><span>— Gastos Operativos</span><span>${fmt(gastos)}</span></div>
-    <div style="display:flex;justify-content:space-between;padding:12px;background:var(--bg2);border-radius:var(--r);margin-top:8px"><span class="fw-600">Utilidad Neta</span><span class="fw-600 ${uN>=0?'color-sage':'color-red'}">${fmt(uN)} (${ing>0?(uN/ing*100).toFixed(1):'0'}%)</span></div>
+    <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);color:var(--ink3)" title="Excluye compras de Materia Prima y Empaque porque ya se contabilizan en el Costo PEPS al vender"><span>— Gastos Operativos <span style="font-size:10.5px">(sin compras MP/Emp.)</span></span><span>${fmt(gastosOp)}</span></div>
+    <div style="display:flex;justify-content:space-between;padding:12px;background:var(--bg2);border-radius:var(--r);margin-top:8px"><span class="fw-600">Utilidad Neta Operativa</span><span class="fw-600 ${uN>=0?'color-sage':'color-red'}">${fmt(uN)} (${ing>0?(uN/ing*100).toFixed(1):'0'}%)</span></div>
+    <div style="margin-top:10px;padding:9px 12px;border:1px dashed var(--border2);border-radius:var(--r);font-size:12px;color:var(--ink2)">
+      <div style="display:flex;justify-content:space-between;margin-bottom:4px"><span>🧪 Inversión en MP / Empaque (flujo de caja)</span><span class="fw-600">${fmt(invMP)}</span></div>
+      <div style="display:flex;justify-content:space-between"><span>💵 Flujo de caja neto (Ingresos − Salidas totales)</span><span class="fw-600 ${cajaMes>=0?'color-sage':'color-red'}">${fmt(cajaMes)}</span></div>
+    </div>
   </div>`;
   const totalStock=DB.productos.reduce((a,p)=>a+getFifoTotalValue(p,'principal'),0);
   document.getElementById('inv-report-body').innerHTML=`<div style="font-size:13px">
@@ -10366,16 +10375,17 @@ function renderEstadisticasAvanzadas() {
     if (!meses.length) {
       histEl.innerHTML = '<div class="empty"><p>Sin datos históricos todavía</p></div>';
     } else {
-      let sumPed = 0, sumIng = 0, sumCos = 0, sumGas = 0;
+      let sumPed = 0, sumIng = 0, sumCos = 0, sumGasOp = 0, sumInvMP = 0;
       const rows = meses.map(ym => {
         const vm = allConf.filter(v => String(v.fecha || '').startsWith(ym));
         const gm = (DB.gastos || []).filter(g => String(g.fecha || '').startsWith(ym));
         const ing = totalVentas(vm);
         const cos = totalCosto(vm);
-        const gas = totalGastos(gm);
-        const util = ing - cos - gas;
+        const gasOp = totalGastosOperativos(gm);
+        const invMP = totalInversionInventario(gm);
+        const util = ing - cos - gasOp;
         const marg = ing > 0 ? (util / ing * 100) : 0;
-        sumPed += vm.length; sumIng += ing; sumCos += cos; sumGas += gas;
+        sumPed += vm.length; sumIng += ing; sumCos += cos; sumGasOp += gasOp; sumInvMP += invMP;
         const [y, mo] = ym.split('-').map(Number);
         const label = new Date(y, mo - 1, 1).toLocaleDateString('es-CO', { month: 'short', year: 'numeric' });
         return `<tr>
@@ -10383,22 +10393,24 @@ function renderEstadisticasAvanzadas() {
           <td class="text-mono">${vm.length}</td>
           <td class="fw-600 color-sage">${fmt(ing)}</td>
           <td style="color:var(--ink3)">${fmt(cos)}</td>
-          <td style="color:var(--red)">${fmt(gas)}</td>
+          <td style="color:var(--red)">${fmt(gasOp)}</td>
+          <td style="color:var(--ink3)">${fmt(invMP)}</td>
           <td class="fw-600 ${util >= 0 ? 'color-sage' : 'color-red'}">${fmt(util)}</td>
           <td><span class="badge ${marg >= 25 ? 'badge-green' : marg >= 10 ? 'badge-gold' : 'badge-red'}">${marg.toFixed(1)}%</span></td>
         </tr>`;
       });
-      const sumUtil = sumIng - sumCos - sumGas;
+      const sumUtil = sumIng - sumCos - sumGasOp;
       const sumMarg = sumIng > 0 ? (sumUtil / sumIng * 100) : 0;
       histEl.innerHTML = `<table>
-        <thead><tr><th>Mes</th><th>Pedidos</th><th>Ingresos</th><th>Costo PEPS</th><th>Gastos Op.</th><th>Utilidad Neta</th><th>Margen Neto</th></tr></thead>
+        <thead><tr><th>Mes</th><th>Pedidos</th><th>Ingresos</th><th>Costo PEPS</th><th>Gastos Op.</th><th>Inv. MP/Emp.</th><th>Utilidad Op.</th><th>Margen Op.</th></tr></thead>
         <tbody>${rows.join('')}</tbody>
         <tfoot><tr style="background:var(--bg2);font-weight:600">
           <td>Total (${meses.length} meses)</td>
           <td class="text-mono">${sumPed}</td>
           <td class="color-sage">${fmt(sumIng)}</td>
           <td style="color:var(--ink3)">${fmt(sumCos)}</td>
-          <td style="color:var(--red)">${fmt(sumGas)}</td>
+          <td style="color:var(--red)">${fmt(sumGasOp)}</td>
+          <td style="color:var(--ink3)">${fmt(sumInvMP)}</td>
           <td class="${sumUtil >= 0 ? 'color-sage' : 'color-red'}">${fmt(sumUtil)}</td>
           <td><span class="badge ${sumMarg >= 25 ? 'badge-green' : sumMarg >= 10 ? 'badge-gold' : 'badge-red'}">${sumMarg.toFixed(1)}%</span></td>
         </tr></tfoot>
