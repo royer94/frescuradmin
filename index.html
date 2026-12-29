@@ -4228,12 +4228,22 @@ async function verificarRecordatorioComisionesPendientes(showToast = false) {
     const curYM = `${y}-${String(m).padStart(2, '0')}`;
     const enVentanaCierre = daysLeft <= 3;
 
+    // Cargar distribuidores activos para ignorar pedidos huérfanos de distribuidores eliminados
+    let distsActivos = [];
+    if (typeof _distsCache !== 'undefined' && Array.isArray(_distsCache) && _distsCache.length > 0) {
+      distsActivos = _distsCache;
+    } else if (typeof _DIST_COL !== 'undefined' && _DIST_COL) {
+      const distSnap = await _DIST_COL.get();
+      distsActivos = distSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    }
+    const activeDistMap = new Map(distsActivos.map(d => [d.id, d]));
+
     let pedidos = [];
     if (typeof _pedidosDistCache !== 'undefined' && Array.isArray(_pedidosDistCache) && _pedidosDistCache.length > 0) {
-      pedidos = _pedidosDistCache.filter(p => p.estado_pago === 'confirmado');
+      pedidos = _pedidosDistCache.filter(p => p.estado_pago === 'confirmado' && activeDistMap.has(p.dist_id));
     } else if (typeof _db !== 'undefined' && _db) {
       const snap = await _db.collection('pedidos_dist').where('estado_pago', '==', 'confirmado').get();
-      pedidos = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      pedidos = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(p => activeDistMap.has(p.dist_id));
     }
     if (!pedidos.length) {
       window._alertaComisionesPendientes = null;
@@ -4264,7 +4274,8 @@ async function verificarRecordatorioComisionesPendientes(showToast = false) {
       const subOf = p => (p.subtotal_productos != null) ? Number(p.subtotal_productos) : ((Number(p.total) || 0) - (Number(p.flete) || 0));
       const totalMes = arr.reduce((a, p) => a + subOf(p), 0);
       const com = typeof calcComision === 'function' ? calcComision(totalMes) : { pct: 0 };
-      const pend = arr.filter(p => p.comision_pagada !== true);
+      const distObj = activeDistMap.get(did);
+      const pend = arr.filter(p => p.comision_pagada !== true && !(p.comision_pagada === undefined && distObj?.comision_pagada === true));
       if (!pend.length || !com.pct) return;
       const montoDistMes = Math.round(pend.reduce((a, p) => a + subOf(p) * com.pct / 100, 0));
       if (montoDistMes > 0) {
