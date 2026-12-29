@@ -13931,7 +13931,11 @@ function abrirModalPagoMasivoComision(distId, mes) {
       <div style="font-weight:600;margin-bottom:6px">💰 Marcar mes completo como pagado</div>
       <div style="font-size:13px;color:var(--ink3);margin-bottom:12px">${nombreMes(mes)} · ${pendientes.length} pedido${pendientes.length===1?'':'s'} pendiente${pendientes.length===1?'':'s'}</div>
       <div style="background:var(--bg2);border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px;font-weight:600">Total a pagar: ${fmt(totalAPagar)}</div>
-      <div class="form-group"><label>Comprobante de la transferencia</label><input type="file" accept="image/*" onchange="_previewPagoMasivoComision(this)"><div id="pago-masivo-comprobante-preview" style="margin-top:6px"></div></div>
+      <div class="form-group"><label>Comprobante de la transferencia (opcional)</label><input type="file" accept="image/*" onchange="_previewPagoMasivoComision(this)"><div id="pago-masivo-comprobante-preview" style="margin-top:6px"></div></div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink2);margin:10px 0;cursor:pointer">
+        <input type="checkbox" id="chk-pago-masivo-gasto" checked style="width:auto;margin:0">
+        <span>🧾 Registrar también en Gastos (Comisiones de Venta)</span>
+      </label>
       <div style="display:flex;gap:8px;margin-top:14px">
         <button class="btn btn-secondary" style="flex:1" onclick="document.getElementById('overlay-pago-masivo-comision').remove()">Cancelar</button>
         <button class="btn btn-primary" style="flex:1" onclick="_confirmarPagoMasivoComision('${distId}','${mes}')">✓ Confirmar pago del mes</button>
@@ -13957,14 +13961,16 @@ function _previewPagoMasivoComision(input) {
   reader.readAsDataURL(file);
 }
 async function _confirmarPagoMasivoComision(distId, mes) {
+  const registrarGasto = document.getElementById('chk-pago-masivo-gasto')?.checked !== false;
   document.getElementById('overlay-pago-masivo-comision')?.remove();
   try {
     const pendientes = (_pedidosDistCache||[]).filter(p =>
       p.dist_id === distId && p.estado_pago === 'confirmado' && p.comision_pagada !== true && (p.fecha||'').startsWith(mes));
     if (!pendientes.length) return;
+    const subOf = p => (p.subtotal_productos != null) ? Number(p.subtotal_productos) : ((Number(p.total) || 0) - (Number(p.flete) || 0));
     const comMesCompleto = calcComision(
       (_pedidosDistCache||[]).filter(p => p.dist_id===distId && p.estado_pago==='confirmado' && (p.fecha||'').startsWith(mes))
-        .reduce((a,p)=>a+(p.total||0),0)
+        .reduce((a,p)=>a+subOf(p),0)
     );
     const batch = _db.batch();
     pendientes.forEach(p => {
@@ -13975,21 +13981,121 @@ async function _confirmarPagoMasivoComision(distId, mes) {
     });
     await batch.commit();
 
-    // Registra un único gasto agregado por el pago del mes completo (en vez de uno por pedido)
-    const totalPagado = pendientes.reduce((a,p) => a + (p.total||0)*comMesCompleto.pct/100, 0);
+    // Registra un único gasto agregado si el usuario dejó marcado el checkbox
+    const totalPagado = pendientes.reduce((a,p) => a + subOf(p)*comMesCompleto.pct/100, 0);
     const dist = _distsCache.find(d => d.id === distId);
-    if (totalPagado > 0) {
-      DB.gastos.push({
-        id: uid('G'), fecha: today(), categoria: 'Comisiones de venta',
+    if (registrarGasto && totalPagado > 0) {
+      const nuevoGasto = {
+        id: uid('G'), fecha: today(), categoria: 'Comisiones de Venta',
         descripcion: `Comisión ${nombreMes(mes)} - ${dist?.nombre || 'Distribuidor'}`,
         monto: Math.round(totalPagado), tipo: 'variable', proveedor: 'No aplica'
-      });
+      };
+      DB.gastos.push(nuevoGasto);
+      try { await syncGastoToFirestore(nuevoGasto); } catch (e) {}
       await saveDB();
     }
     _pagoMasivoComprobanteBase64 = null;
     await renderDistribuidores();
-    showAdminToast(`✓ Comisión de ${nombreMes(mes)} marcada como pagada (${pendientes.length} pedidos)`);
+    showAdminToast(`✓ Comisión de ${nombreMes(mes)} marcada como pagada (${pendientes.length} pedido${pendientes.length===1?'':'s'})`);
   } catch(e) { alert('Error al procesar el pago masivo: ' + e.message); }
+}
+
+// ── Editar / Liquidar estado de pago de comisión por pedido individual ──
+let _pagoIndivComprobanteBase64 = null;
+function abrirModalPagoComisionPedido(pedidoId, yaPagada) {
+  const p = (_pedidosDistCache || []).find(x => x.id === pedidoId);
+  if (!p) { alert('Pedido no encontrado en caché. Recarga Distribuidores.'); return; }
+  if (yaPagada) {
+    if (!confirm(`¿Revertir el pedido ${p.num || p.id} (${p.fecha}) de "💰 Pagada" a "⏳ Por pagar"?`)) return;
+    _db.collection('pedidos_dist').doc(pedidoId).update({ comision_pagada: false, comprobante_comision_base64: null })
+      .then(async () => {
+        await renderDistribuidores();
+        showAdminToast(`↩️ Comisión de ${p.num || p.id} marcada como pendiente`);
+      })
+      .catch(e => alert('Error al actualizar: ' + e.message));
+    return;
+  }
+
+  _pagoIndivComprobanteBase64 = null;
+  const mes = String(p.fecha || '').slice(0, 7);
+  const pCom = calcComisionMensualDistribuidor(p.dist_id, mes);
+  const sub = (p.subtotal_productos != null) ? Number(p.subtotal_productos) : ((Number(p.total) || 0) - (Number(p.flete) || 0));
+  const montoCom = Math.round(sub * (pCom.pct / 100));
+  const dist = (_distsCache || []).find(d => d.id === p.dist_id);
+
+  document.getElementById('overlay-pago-indiv-comision')?.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'overlay-pago-indiv-comision';
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2150;display:flex;align-items:center;justify-content:center;padding:16px';
+  overlay.innerHTML = `
+    <div style="background:var(--surface);color:var(--ink);border-radius:12px;width:100%;max-width:390px;padding:20px">
+      <div style="font-weight:600;margin-bottom:6px">💰 Liquidar comisión del pedido ${escapeHtml(p.num || p.id)}</div>
+      <div style="font-size:12.5px;color:var(--ink3);margin-bottom:12px">${escapeHtml(dist?.nombre || p.dist_nombre || 'Distribuidor')} · ${escapeHtml(p.fecha || '')} (${pCom.pct}%)</div>
+      <div style="background:var(--bg2);border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13.5px;font-weight:600">Comisión a liquidar: <span class="color-sage">${fmt(montoCom)}</span></div>
+      <div class="form-group"><label>Comprobante de transferencia (opcional)</label><input type="file" accept="image/*" onchange="_previewPagoIndivComision(this)"><div id="pago-indiv-comprobante-preview" style="margin-top:6px"></div></div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink2);margin:10px 0;cursor:pointer">
+        <input type="checkbox" id="chk-pago-indiv-gasto" checked style="width:auto;margin:0">
+        <span>🧾 Registrar también en Gastos (desmarca si ya lo registraste)</span>
+      </label>
+      <div style="display:flex;gap:8px;margin-top:14px">
+        <button class="btn btn-secondary" style="flex:1" onclick="document.getElementById('overlay-pago-indiv-comision')?.remove()">Cancelar</button>
+        <button class="btn btn-primary" style="flex:1" onclick="_confirmarPagoComisionPedido('${pedidoId}', ${montoCom})">✓ Marcar como Pagada</button>
+      </div>
+    </div>`;
+  overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
+  document.body.appendChild(overlay);
+}
+
+function _previewPagoIndivComision(input) {
+  const file = input.files?.[0]; if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 700 / img.width);
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width * scale; canvas.height = img.height * scale;
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      _pagoIndivComprobanteBase64 = canvas.toDataURL('image/jpeg', 0.6);
+      const prev = document.getElementById('pago-indiv-comprobante-preview');
+      if (prev) prev.innerHTML = `<img src="${_pagoIndivComprobanteBase64}" style="max-width:140px;border-radius:4px">`;
+    };
+    img.src = e.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+async function _confirmarPagoComisionPedido(pedidoId, montoCom) {
+  const registrarGasto = document.getElementById('chk-pago-indiv-gasto')?.checked !== false;
+  document.getElementById('overlay-pago-indiv-comision')?.remove();
+  try {
+    const p = (_pedidosDistCache || []).find(x => x.id === pedidoId);
+    const dist = p ? (_distsCache || []).find(d => d.id === p.dist_id) : null;
+    await _db.collection('pedidos_dist').doc(pedidoId).update({
+      comision_pagada: true,
+      comprobante_comision_base64: _pagoIndivComprobanteBase64 || null
+    });
+    if (registrarGasto && montoCom > 0) {
+      const mes = p?.fecha ? nombreMes(p.fecha.slice(0, 7)) : '';
+      const nuevoGasto = {
+        id: uid('G'),
+        fecha: today(),
+        categoria: 'Comisiones de Venta',
+        descripcion: `Comisión ${mes} (${p?.num || pedidoId}) - ${dist?.nombre || p?.dist_nombre || 'Distribuidor'}`,
+        monto: Math.round(montoCom),
+        tipo: 'variable',
+        proveedor: 'No aplica'
+      };
+      DB.gastos.push(nuevoGasto);
+      try { await syncGastoToFirestore(nuevoGasto); } catch (e) {}
+      await saveDB();
+    }
+    _pagoIndivComprobanteBase64 = null;
+    await renderDistribuidores();
+    showAdminToast(`✓ Comisión de ${p?.num || pedidoId} liquidada (${fmt(montoCom)})`);
+  } catch (e) {
+    alert('Error al liquidar comisión: ' + e.message);
+  }
 }
 
 // ── Sistema de puntos (independiente de la comisión, no se resetea mensualmente) ──
@@ -14958,9 +15064,14 @@ async function renderDistribuidores() {
               </span>
             </td>
             <td>
-              <span style="font-size:11px;font-weight:600;color:${comPag?'#3a5a7a':'var(--ink3)'}">
-                ${comPag?'💰 Pagada':'⏳ Por pagar'}
-              </span>
+              ${esConf
+                ? `<button type="button" onclick="abrirModalPagoComisionPedido('${p.id}', ${comPag})" title="${comPag ? 'Clic para revertir a Por pagar' : 'Clic para marcar comisión como pagada'}"
+                    style="border-radius:4px;padding:5px 9px;font-size:11px;font-weight:600;white-space:nowrap;cursor:pointer;
+                      background:${comPag?'var(--blue-light)':'var(--gold-light)'};color:${comPag?'#3a5a7a':'var(--gold)'};
+                      border:1px solid ${comPag?'#3a5a7a':'var(--gold)'}">
+                    ${comPag?'💰 Pagada':'⏳ Por pagar'}
+                  </button>`
+                : `<span style="font-size:11px;color:var(--ink3)">—</span>`}
             </td>
             <td>
               <div style="display:flex;gap:4px;flex-wrap:wrap">
