@@ -1191,6 +1191,46 @@ html, body {
         </div>
         <div class="table-wrap" id="ranking-rentabilidad-body"></div>
       </div>
+
+      <!-- ESTADÍSTICAS AVANZADAS (COMERCIAL, FINANZAS Y COBERTURA) -->
+      <div style="display:flex;align-items:center;justify-content:space-between;margin:22px 0 12px;gap:10px;flex-wrap:wrap">
+        <div style="font-family:'Cormorant Garamond',serif;font-size:20px;font-weight:700;color:var(--ink)">📊 Estadísticas Avanzadas</div>
+        <select id="stats-periodo" onchange="renderEstadisticasAvanzadas()" style="padding:6px 10px;border:1px solid var(--border);border-radius:var(--r);font-size:12px;background:var(--surface);color:var(--ink)">
+          <option value="historico" selected>Todo el histórico</option>
+          <option value="mes">Mes seleccionado</option>
+        </select>
+      </div>
+      <div class="card" style="margin-bottom:20px">
+        <div class="card-header"><span class="card-title">🔄 Retención: Clientes Nuevos vs. Recurrentes & Tasa de Recompra</span></div>
+        <div class="card-body" id="stats-retencion-body"></div>
+      </div>
+      <div class="grid-2" style="margin-bottom:20px">
+        <div class="card"><div class="card-header"><span class="card-title">🏆 Top 10 Clientes (Valor de Vida · LTV)</span></div><div class="table-wrap" id="stats-top-clientes-body"></div></div>
+        <div class="card"><div class="card-header"><span class="card-title">🥇 Top 5 Ventas Récord Históricas</span></div><div class="table-wrap" id="stats-top-ventas-body"></div></div>
+      </div>
+      <div class="grid-2" style="margin-bottom:20px">
+        <div class="card"><div class="card-header"><span class="card-title">📅 Ventas por Día de la Semana (Lun–Dom)</span></div><div class="card-body" id="stats-dias-semana-body"></div></div>
+        <div class="card"><div class="card-header"><span class="card-title">🗺️ Top Ciudades</span></div><div class="card-body" id="stats-ciudades-body"></div></div>
+      </div>
+      <div class="card" style="margin-bottom:20px">
+        <div class="card-header"><span class="card-title">📈 Resumen Histórico Mes a Mes (Ingresos, Costo PEPS, Gastos y Utilidad)</span></div>
+        <div class="table-wrap" id="stats-historico-meses-body"></div>
+      </div>
+      <div class="grid-2" style="margin-bottom:20px">
+        <div class="card"><div class="card-header"><span class="card-title">💳 Métodos de Pago & Costo de Pasarelas</span></div><div class="card-body" id="stats-metodos-pago-body"></div></div>
+        <div class="card"><div class="card-header"><span class="card-title">📣 Ratios de Marketing, Logística y Gastos sobre Ventas (%)</span></div><div class="card-body" id="stats-ratios-body"></div></div>
+      </div>
+      <div class="card" style="margin-bottom:20px">
+        <div class="card-header">
+          <span class="card-title">⏳ Días de Cobertura de Stock (Velocidad de Venta · Planeación FormuLab)</span>
+          <select id="stats-cobertura-dias" onchange="renderCoberturaStock()" style="padding:5px 10px;border:1px solid var(--border);border-radius:var(--r);font-size:12px;background:var(--surface);color:var(--ink)">
+            <option value="30">Ritmo últimos 30 días</option>
+            <option value="60" selected>Ritmo últimos 60 días</option>
+            <option value="90">Ritmo últimos 90 días</option>
+          </select>
+        </div>
+        <div class="table-wrap" id="stats-cobertura-body"></div>
+      </div>
       <div class="card" style="margin-bottom:20px">
         <div class="card-header">
           <span class="card-title">😴 Clientes Inactivos</span>
@@ -10010,6 +10050,7 @@ function renderReportes() {
   </div>`;
   const now=new Date(),ym=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
   renderRankingRentabilidad();
+  renderEstadisticasAvanzadas();
   renderClientesInactivos();
   renderComisionesHistorico();
   const muestras=(DB.muestras||[]).filter(m=>m.fecha?.startsWith(ym));
@@ -10112,6 +10153,335 @@ function renderRankingRentabilidad() {
         <td><span class="badge ${totMarg >= 50 ? 'badge-green' : totMarg >= 35 ? 'badge-gold' : 'badge-red'}">${totMarg.toFixed(1)}%</span></td>
       </tr>
     </tfoot>
+  </table>`;
+}
+
+function renderEstadisticasAvanzadas() {
+  const periodo = document.getElementById('stats-periodo')?.value || 'historico';
+  const allConf = (DB.ventas || []).filter(v => v.estado_pago === 'confirmado');
+  const ventasPer = periodo === 'mes' ? currentMonthVentas() : allConf;
+  const gastosPer = periodo === 'mes' ? currentMonthGastos() : (DB.gastos || []);
+
+  // ── 1. RETENCIÓN: NUEVOS VS. RECURRENTES & TASA DE RECOMPRA ──
+  const retEl = document.getElementById('stats-retencion-body');
+  if (retEl) {
+    const comprasPorCli = {};
+    const primeraFechaCli = {};
+    allConf.forEach(v => {
+      if (!v.id_cliente) return;
+      comprasPorCli[v.id_cliente] = (comprasPorCli[v.id_cliente] || 0) + 1;
+      const f = String(v.fecha || '');
+      if (!primeraFechaCli[v.id_cliente] || f < primeraFechaCli[v.id_cliente]) primeraFechaCli[v.id_cliente] = f;
+    });
+    // Sumar compras archivadas si existen
+    (DB.clientes || []).forEach(c => {
+      const arch = Number(c.compras_archivadas) || 0;
+      if (arch > 0) comprasPorCli[c.id] = (comprasPorCli[c.id] || 0) + arch;
+    });
+    const cliConCompras = Object.keys(comprasPorCli).length;
+    const cliRecurrentes = Object.values(comprasPorCli).filter(n => n >= 2).length;
+    const tasaRecompra = cliConCompras > 0 ? (cliRecurrentes / cliConCompras * 100) : 0;
+
+    // En el mes seleccionado: pedidos de clientes nuevos vs recurrentes
+    const ymSel = getDashYM();
+    const mvSel = currentMonthVentas();
+    let pedNuevos = 0, pedRec = 0, ingNuevos = 0, ingRec = 0;
+    mvSel.forEach(v => {
+      const firstF = v.id_cliente ? (primeraFechaCli[v.id_cliente] || v.fecha || '') : (v.fecha || '');
+      const esNuevo = firstF.startsWith(ymSel) && (comprasPorCli[v.id_cliente] || 1) === 1;
+      const net = ventaNeta(v);
+      if (esNuevo) { pedNuevos++; ingNuevos += net; } else { pedRec++; ingRec += net; }
+    });
+    const totPedMes = pedNuevos + pedRec;
+    const pctRecMes = totPedMes > 0 ? (pedRec / totPedMes * 100) : 0;
+
+    retEl.innerHTML = `
+      <div class="kpi-row" style="margin-bottom:12px">
+        <div class="kpi-card" style="padding:12px 14px">
+          <div class="kpi-label">Tasa de Recompra Histórica</div>
+          <div class="kpi-value ${tasaRecompra >= 25 ? 'kpi-up' : ''}" style="font-size:24px">${tasaRecompra.toFixed(1)}%</div>
+          <div class="kpi-sub">${cliRecurrentes} de ${cliConCompras} clientes compraron ≥ 2 veces</div>
+        </div>
+        <div class="kpi-card" style="padding:12px 14px">
+          <div class="kpi-label">Pedidos de Recurrentes (${ymSel})</div>
+          <div class="kpi-value kpi-up" style="font-size:24px">${pedRec} <span style="font-size:14px;font-weight:500">(${pctRecMes.toFixed(0)}%)</span></div>
+          <div class="kpi-sub">Ingresos recurrentes: ${fmt(ingRec)}</div>
+        </div>
+        <div class="kpi-card" style="padding:12px 14px">
+          <div class="kpi-label">Pedidos de Clientes Nuevos (${ymSel})</div>
+          <div class="kpi-value" style="font-size:24px">${pedNuevos} <span style="font-size:14px;font-weight:500">(${totPedMes > 0 ? (100 - pctRecMes).toFixed(0) : 0}%)</span></div>
+          <div class="kpi-sub">Ingresos nuevos: ${fmt(ingNuevos)}</div>
+        </div>
+      </div>
+      <div class="progress-bar" style="height:10px"><div class="progress-fill" style="width:${pctRecMes}%;background:var(--sage)"></div></div>
+      <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--ink3);margin-top:4px">
+        <span>🟢 Recurrentes (${pctRecMes.toFixed(0)}%)</span>
+        <span>⚪ Nuevos (${totPedMes > 0 ? (100 - pctRecMes).toFixed(0) : 0}%)</span>
+      </div>`;
+  }
+
+  // ── 2. TOP 10 CLIENTES (LTV) & TOP 5 VENTAS RÉCORD HISTÓRICAS ──
+  const topCliEl = document.getElementById('stats-top-clientes-body');
+  if (topCliEl) {
+    const aggCli = {};
+    allConf.forEach(v => {
+      if (!v.id_cliente) return;
+      if (!aggCli[v.id_cliente]) aggCli[v.id_cliente] = { id: v.id_cliente, total: 0, pedidos: 0 };
+      aggCli[v.id_cliente].total += ventaNeta(v);
+      aggCli[v.id_cliente].pedidos += 1;
+    });
+    const topCli = Object.values(aggCli).sort((a, b) => b.total - a.total).slice(0, 10);
+    topCliEl.innerHTML = !topCli.length ? '<div class="empty"><p>Sin clientes con compras confirmadas</p></div>' : `
+      <table><thead><tr><th style="width:36px">#</th><th>Cliente</th><th>Compras</th><th>Ticket Prom.</th><th>LTV Total</th></tr></thead><tbody>
+      ${topCli.map((r, i) => {
+        const c = getCliente(r.id);
+        const rank = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `<span class="text-mono text-muted">#${i + 1}</span>`;
+        return `<tr>
+          <td style="text-align:center">${rank}</td>
+          <td><div class="fw-600">${escapeHtml(c?.nombre || r.id)}</div>${c?.ciudad ? `<div style="font-size:10.5px;color:var(--ink3)">${escapeHtml(c.ciudad)}</div>` : ''}</td>
+          <td class="text-mono">${r.pedidos}</td>
+          <td style="color:var(--ink3)">${fmt(r.total / r.pedidos)}</td>
+          <td class="fw-600 color-sage">${fmt(r.total)}</td>
+        </tr>`;
+      }).join('')}
+      </tbody></table>`;
+  }
+
+  const topVEl = document.getElementById('stats-top-ventas-body');
+  if (topVEl) {
+    const topV = [...allConf].sort((a, b) => (Number(b.total_pagado) || 0) - (Number(a.total_pagado) || 0)).slice(0, 5);
+    topVEl.innerHTML = !topV.length ? '<div class="empty"><p>Sin ventas confirmadas</p></div>' : `
+      <table><thead><tr><th style="width:36px">#</th><th>Fecha / ID</th><th>Cliente</th><th>Canal</th><th>Total</th></tr></thead><tbody>
+      ${topV.map((v, i) => {
+        const c = getCliente(v.id_cliente);
+        const rank = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `<span class="text-mono text-muted">#${i + 1}</span>`;
+        return `<tr>
+          <td style="text-align:center">${rank}</td>
+          <td><div class="fw-600">${escapeHtml(v.fecha || '')}</div><div class="text-mono" style="font-size:10px;color:var(--ink3)">${escapeHtml(v.id)}</div></td>
+          <td>${escapeHtml(c?.nombre || '—')}</td>
+          <td><span class="badge badge-blue" style="font-size:10px">${escapeHtml(v.canal_venta || '—')}</span></td>
+          <td class="fw-600 color-sage">${fmt(v.total_pagado || 0)}</td>
+        </tr>`;
+      }).join('')}
+      </tbody></table>`;
+  }
+
+  // ── 3. VENTAS POR DÍA DE LA SEMANA (LUN–DOM) & TOP CIUDADES ──
+  const diasEl = document.getElementById('stats-dias-semana-body');
+  if (diasEl) {
+    const nombresDias = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+    const porDia = nombresDias.map(n => ({ nombre: n, total: 0, pedidos: 0 }));
+    ventasPer.forEach(v => {
+      if (!v.fecha || !/^\d{4}-\d{2}-\d{2}/.test(v.fecha)) return;
+      const [y, m, d] = v.fecha.slice(0, 10).split('-').map(Number);
+      const jsDay = new Date(y, m - 1, d).getDay(); // 0=Dom, 1=Lun...
+      const idx = jsDay === 0 ? 6 : jsDay - 1;
+      porDia[idx].total += ventaNeta(v);
+      porDia[idx].pedidos += 1;
+    });
+    const maxDia = Math.max(...porDia.map(x => x.total), 1);
+    const bestIdx = porDia.reduce((bi, x, i, arr) => x.total > arr[bi].total ? i : bi, 0);
+    diasEl.innerHTML = !ventasPer.length ? '<div class="empty"><p>Sin ventas en este período</p></div>' : porDia.map((d, i) => `
+      <div style="margin-bottom:10px">
+        <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:3px">
+          <span class="${i === bestIdx && d.total > 0 ? 'fw-600 color-sage' : ''}">${i === bestIdx && d.total > 0 ? '🔥 ' : ''}${d.nombre}</span>
+          <span style="color:var(--ink3)"><strong>${fmt(d.total)}</strong> · ${d.pedidos} ped.</span>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" style="width:${(d.total / maxDia * 100).toFixed(1)}%;background:${i === bestIdx ? 'var(--sage)' : 'var(--blue)'}"></div></div>
+      </div>`).join('');
+  }
+
+  const ciuEl = document.getElementById('stats-ciudades-body');
+  if (ciuEl) {
+    const porCiudad = {};
+    let totCiu = 0;
+    ventasPer.forEach(v => {
+      const c = getCliente(v.id_cliente);
+      const rawCity = String(v.destinatario_ciudad || c?.ciudad || 'Sin ciudad').trim();
+      const cityKey = rawCity ? rawCity.split(',')[0].trim() : 'Sin ciudad';
+      const norm = cityKey.charAt(0).toUpperCase() + cityKey.slice(1).toLowerCase();
+      if (!porCiudad[norm]) porCiudad[norm] = { total: 0, pedidos: 0 };
+      const net = ventaNeta(v);
+      porCiudad[norm].total += net;
+      porCiudad[norm].pedidos += 1;
+      totCiu += net;
+    });
+    const topCiu = Object.entries(porCiudad).sort((a, b) => b[1].total - a[1].total).slice(0, 8);
+    const maxCiu = topCiu.length ? topCiu[0][1].total : 1;
+    ciuEl.innerHTML = !topCiu.length ? '<div class="empty"><p>Sin ventas en este período</p></div>' : topCiu.map(([ciu, d], i) => `
+      <div style="margin-bottom:10px">
+        <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:3px">
+          <span class="fw-600">${escapeHtml(ciu)}</span>
+          <span style="color:var(--ink3)">${fmt(d.total)} · ${d.pedidos} ped. (${totCiu > 0 ? (d.total / totCiu * 100).toFixed(0) : 0}%)</span>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" style="width:${(d.total / maxCiu * 100).toFixed(1)}%;background:${COLORS[i % COLORS.length]}"></div></div>
+      </div>`).join('');
+  }
+
+  // ── 4. RESUMEN HISTÓRICO MES A MES (YTD / TODOS LOS MESES) ──
+  const histEl = document.getElementById('stats-historico-meses-body');
+  if (histEl) {
+    const mesesSet = new Set([
+      ...allConf.map(v => String(v.fecha || '').slice(0, 7)),
+      ...(DB.gastos || []).map(g => String(g.fecha || '').slice(0, 7))
+    ]);
+    const meses = [...mesesSet].filter(m => /^\d{4}-\d{2}$/.test(m)).sort().reverse();
+    if (!meses.length) {
+      histEl.innerHTML = '<div class="empty"><p>Sin datos históricos todavía</p></div>';
+    } else {
+      let sumPed = 0, sumIng = 0, sumCos = 0, sumGas = 0;
+      const rows = meses.map(ym => {
+        const vm = allConf.filter(v => String(v.fecha || '').startsWith(ym));
+        const gm = (DB.gastos || []).filter(g => String(g.fecha || '').startsWith(ym));
+        const ing = totalVentas(vm);
+        const cos = totalCosto(vm);
+        const gas = totalGastos(gm);
+        const util = ing - cos - gas;
+        const marg = ing > 0 ? (util / ing * 100) : 0;
+        sumPed += vm.length; sumIng += ing; sumCos += cos; sumGas += gas;
+        const [y, mo] = ym.split('-').map(Number);
+        const label = new Date(y, mo - 1, 1).toLocaleDateString('es-CO', { month: 'short', year: 'numeric' });
+        return `<tr>
+          <td class="fw-600" style="text-transform:capitalize">${label}</td>
+          <td class="text-mono">${vm.length}</td>
+          <td class="fw-600 color-sage">${fmt(ing)}</td>
+          <td style="color:var(--ink3)">${fmt(cos)}</td>
+          <td style="color:var(--red)">${fmt(gas)}</td>
+          <td class="fw-600 ${util >= 0 ? 'color-sage' : 'color-red'}">${fmt(util)}</td>
+          <td><span class="badge ${marg >= 25 ? 'badge-green' : marg >= 10 ? 'badge-gold' : 'badge-red'}">${marg.toFixed(1)}%</span></td>
+        </tr>`;
+      });
+      const sumUtil = sumIng - sumCos - sumGas;
+      const sumMarg = sumIng > 0 ? (sumUtil / sumIng * 100) : 0;
+      histEl.innerHTML = `<table>
+        <thead><tr><th>Mes</th><th>Pedidos</th><th>Ingresos</th><th>Costo PEPS</th><th>Gastos Op.</th><th>Utilidad Neta</th><th>Margen Neto</th></tr></thead>
+        <tbody>${rows.join('')}</tbody>
+        <tfoot><tr style="background:var(--bg2);font-weight:600">
+          <td>Total (${meses.length} meses)</td>
+          <td class="text-mono">${sumPed}</td>
+          <td class="color-sage">${fmt(sumIng)}</td>
+          <td style="color:var(--ink3)">${fmt(sumCos)}</td>
+          <td style="color:var(--red)">${fmt(sumGas)}</td>
+          <td class="${sumUtil >= 0 ? 'color-sage' : 'color-red'}">${fmt(sumUtil)}</td>
+          <td><span class="badge ${sumMarg >= 25 ? 'badge-green' : sumMarg >= 10 ? 'badge-gold' : 'badge-red'}">${sumMarg.toFixed(1)}%</span></td>
+        </tr></tfoot>
+      </table>`;
+    }
+  }
+
+  // ── 5. MÉTODOS DE PAGO & COSTO DE PASARELAS + RATIOS DE MARKETING Y LOGÍSTICA ──
+  const mpEl = document.getElementById('stats-metodos-pago-body');
+  const totIngPer = totalVentas(ventasPer);
+  if (mpEl) {
+    const porMetodo = {};
+    ventasPer.forEach(v => {
+      const m = String(v.metodo_pago || 'No especificado').trim();
+      if (!porMetodo[m]) porMetodo[m] = { total: 0, pedidos: 0 };
+      porMetodo[m].total += Number(v.total_pagado) || 0;
+      porMetodo[m].pedidos += 1;
+    });
+    const listM = Object.entries(porMetodo).sort((a, b) => b[1].total - a[1].total);
+    const totM = listM.reduce((a, [, x]) => a + x.total, 0) || 1;
+    const gastoPasarela = gastosPer.filter(g => /pasarela|comisi.*banc|wompi|mercado\s*libre/i.test(String(g.categoria || '') + ' ' + String(g.descripcion || ''))).reduce((a, g) => a + (Number(g.monto) || 0), 0);
+    const pctPasarela = totIngPer > 0 ? (gastoPasarela / totIngPer * 100) : 0;
+
+    mpEl.innerHTML = (!listM.length ? '<div class="empty"><p>Sin ventas en este período</p></div>' : listM.map(([m, d], i) => `
+      <div style="margin-bottom:10px">
+        <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:3px">
+          <span class="fw-600">${escapeHtml(m)}</span>
+          <span style="color:var(--ink3)">${fmt(d.total)} · ${d.pedidos} ped. (${(d.total / totM * 100).toFixed(0)}%)</span>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" style="width:${(d.total / listM[0][1].total * 100).toFixed(1)}%;background:${COLORS[i % COLORS.length]}"></div></div>
+      </div>`).join('')) + `
+      <div style="margin-top:14px;padding:10px 12px;background:var(--bg2);border-radius:var(--r);display:flex;justify-content:space-between;align-items:center;font-size:12.5px">
+        <span>💳 Costo real de pasarelas / comisiones bancarias</span>
+        <strong class="color-red">${fmt(gastoPasarela)} (${pctPasarela.toFixed(2)}% s/ventas)</strong>
+      </div>`;
+  }
+
+  const ratEl = document.getElementById('stats-ratios-body');
+  if (ratEl) {
+    const sumCat = rx => gastosPer.filter(g => rx.test(String(g.categoria || ''))).reduce((a, g) => a + (Number(g.monto) || 0), 0);
+    const mkt = sumCat(/marketing|publicidad/i);
+    const logi = sumCat(/log[ií]stica|env[ií]o/i);
+    const comDist = sumCat(/comisiones de venta/i);
+    const mpGas = sumCat(/materia prima|insumo|empaque/i);
+    const totGas = totalGastos(gastosPer);
+    const items = [
+      { label: '📣 Marketing / Publicidad', val: mkt, color: 'var(--purple)', ideal: 'Ideal: 5–15%' },
+      { label: '🚚 Logística / Envíos', val: logi, color: 'var(--blue)', ideal: 'Ideal: < 8%' },
+      { label: '🤝 Comisiones Distribuidores', val: comDist, color: 'var(--gold)', ideal: 'Variable' },
+      { label: '🧪 Compras Materia Prima / Empaque', val: mpGas, color: 'var(--sage)', ideal: 'Inversión prod.' },
+      { label: '📊 Total Gastos Operativos', val: totGas, color: 'var(--red)', ideal: 'Sobre ingresos' }
+    ];
+    ratEl.innerHTML = items.map(it => {
+      const pct = totIngPer > 0 ? (it.val / totIngPer * 100) : 0;
+      return `<div style="margin-bottom:12px">
+        <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:3px">
+          <span class="fw-600">${it.label}</span>
+          <span><strong>${pct.toFixed(1)}%</strong> <span style="color:var(--ink3)">(${fmt(it.val)})</span></span>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" style="width:${Math.min(100, pct * 2).toFixed(1)}%;background:${it.color}"></div></div>
+      </div>`;
+    }).join('');
+  }
+
+  // ── 6. DÍAS DE COBERTURA DE STOCK (VELOCIDAD DE VENTA) ──
+  renderCoberturaStock();
+}
+
+function renderCoberturaStock() {
+  const el = document.getElementById('stats-cobertura-body');
+  if (!el) return;
+  const diasVentana = parseInt(document.getElementById('stats-cobertura-dias')?.value || '60', 10);
+  const corte = new Date();
+  corte.setDate(corte.getDate() - diasVentana);
+  const corteStr = `${corte.getFullYear()}-${String(corte.getMonth() + 1).padStart(2, '0')}-${String(corte.getDate()).padStart(2, '0')}`;
+
+  const ventasRec = (DB.ventas || []).filter(v => v.estado_pago === 'confirmado' && String(v.fecha || '') >= corteStr);
+  const vIds = new Set(ventasRec.map(v => v.id));
+  const udsPorProd = {};
+  (DB.detalle_ventas || []).forEach(d => {
+    if (!vIds.has(d.id_venta)) return;
+    const p = getProducto(d.id_producto);
+    const pid = p ? p.id : d.id_producto;
+    udsPorProd[pid] = (udsPorProd[pid] || 0) + (Number(d.cantidad) || 0);
+  });
+
+  const rows = (DB.productos || [])
+    .filter(p => p.activo && !isProductoKit(p) && (udsPorProd[p.id] || 0) > 0)
+    .map(p => {
+      const vendidas = udsPorProd[p.id] || 0;
+      const velDiaria = vendidas / diasVentana;
+      const stockTotal = Number(p.stock) || 0;
+      const diasCob = velDiaria > 0 ? Math.floor(stockTotal / velDiaria) : 999;
+      return { p, vendidas, velDiaria, stockTotal, diasCob };
+    })
+    .sort((a, b) => a.diasCob - b.diasCob);
+
+  if (!rows.length) {
+    el.innerHTML = `<div class="empty"><p>Sin ventas en los últimos ${diasVentana} días para estimar cobertura.</p></div>`;
+    return;
+  }
+
+  el.innerHTML = `<table>
+    <thead><tr><th>Producto</th><th>Stock Actual</th><th>Vendidas (${diasVentana}d)</th><th>Ritmo / Mes</th><th>Cobertura Estimada</th></tr></thead>
+    <tbody>
+      ${rows.slice(0, 20).map(r => {
+        const badge = r.diasCob <= 10
+          ? `<span class="badge badge-red">🔴 ${r.diasCob} días (Producir ya)</span>`
+          : r.diasCob <= 25
+            ? `<span class="badge badge-gold">🟡 ${r.diasCob} días (Planear lote)</span>`
+            : `<span class="badge badge-green">🟢 ${r.diasCob} días</span>`;
+        return `<tr>
+          <td class="fw-600">${escapeHtml(r.p.nombre)}</td>
+          <td class="text-mono">${r.stockTotal} uds</td>
+          <td class="text-mono">${r.vendidas} uds</td>
+          <td style="color:var(--ink3)">${(r.velDiaria * 30).toFixed(1)} uds/mes</td>
+          <td>${badge}</td>
+        </tr>`;
+      }).join('')}
+    </tbody>
   </table>`;
 }
 
