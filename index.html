@@ -4410,9 +4410,8 @@ function getPedidosAtrasadosEnvio() {
     if (stPago === 'cancelado' || stPago === 'rechazado' || stPago === 'anulado') return;
     const montoNeto = Number(typeof ventaNeta === 'function' ? ventaNeta(v) : (v.subtotal_productos ?? v.total_pagado ?? 0)) || 0;
     const totalPag = Number(v.total_pagado) || 0;
-    const tieneDetalle = (typeof getVentaDetalle === 'function' ? getVentaDetalle(v.id).length : 0) > 0;
-    // Ignorar ventas fantasma/vacías sin valor ni productos asociados
-    if (montoNeto <= 0 && totalPag <= 0 && !tieneDetalle) return;
+    // Ignorar cualquier pedido sin valor ($0), incluso si conserva líneas en detalle_ventas
+    if (montoNeto <= 0 && totalPag <= 0) return;
     if (!v.fecha || !/^\d{4}-\d{2}-\d{2}/.test(v.fecha)) return;
     const [y, m, d] = v.fecha.slice(0, 10).split('-').map(Number);
     const fechaV = new Date(y, m - 1, d);
