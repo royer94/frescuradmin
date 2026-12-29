@@ -2086,7 +2086,7 @@ html, body {
         </div>
         <label style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:400;cursor:pointer;margin-top:6px;color:var(--ink2)">
           <input type="checkbox" id="sc-registrar-gasto" checked style="width:auto;margin:0">
-          <span>Si ingreso un costo de envío mayor a $0, registrarlo automáticamente en <b>Gastos (Transporte / Envíos)</b></span>
+          <span>Si ingreso un costo de envío mayor a $0, registrarlo automáticamente en <b>Gastos (Logística / Envíos)</b></span>
         </label>
       </div>
 
@@ -2900,7 +2900,14 @@ function _applyDB(data) {
   const _forzarPreciosWeb = data.sync_precios_web_ver !== SYNC_PRECIOS_WEB_VERSION;
   const _resPreciosWeb = aplicarPreciosFeed(data.productos, _forzarPreciosWeb);
   if (_forzarPreciosWeb) data.sync_precios_web_ver = SYNC_PRECIOS_WEB_VERSION;
-  if (_restoredWeb || _resPreciosWeb.changed || _forzarPreciosWeb) {
+  let _migratedGastoCat = false;
+  (data.gastos || []).forEach(g => {
+    if (g && g.categoria === 'Transporte / Envíos') {
+      g.categoria = 'Logística / Envíos';
+      _migratedGastoCat = true;
+    }
+  });
+  if (_restoredWeb || _resPreciosWeb.changed || _forzarPreciosWeb || _migratedGastoCat) {
     setTimeout(() => { if (typeof saveDB === 'function') saveDB(); }, 1200);
   }
   setTimeout(fetchPublishedFromWebServer, 800); cargarReglasTiendaWeb(); scheduleStockSyncToWeb();
@@ -12994,7 +13001,7 @@ function saveStockCali() {
     DB.gastos.push({
       id: uid('G'),
       fecha,
-      categoria: 'Transporte / Envíos',
+      categoria: 'Logística / Envíos',
       descripcion: `Envío caja Stock Cali (${resumenNombres.join(', ')})${notaUser ? ' · ' + notaUser : ''}`,
       monto: costoEnvio,
       tipo: 'variable',
